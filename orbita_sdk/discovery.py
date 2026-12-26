@@ -66,9 +66,9 @@ class PeerBook:
         if not peer.app_id or len(peer.app_id) > 128:
             raise ProtocolError("Invalid peer application ID")
         current = self._db.execute(
-            "SELECT last_nonce FROM peers WHERE fingerprint=?", (peer.fingerprint,)
+            "SELECT last_nonce, last_seen FROM peers WHERE fingerprint=?", (peer.fingerprint,)
         ).fetchone()
-        if current and current[0] == nonce:
+        if current and (current[0] == nonce or peer.last_seen < current[1]):
             return False
         self._db.execute("""
             INSERT INTO peers(fingerprint, public_key, host, port, app_id, last_seen, last_nonce)
@@ -199,6 +199,8 @@ class LocalDiscovery:
     def __init__(self, identity: NodeIdentity, app_id: str, listen_port: int,
                  peer_book: PeerBook, interval: float = 15.0,
                  on_peer: Callable[[DiscoveredPeer], None] | None = None):
+        if not app_id or len(app_id) > 128:
+            raise ValueError("app_id must contain 1..128 characters")
         if not 1 <= listen_port <= 65535:
             raise ValueError("listen_port must be between 1 and 65535")
         if interval < 3:
