@@ -128,7 +128,7 @@ def append_audit(path: str | Path, event_type: str, details: dict[str, Any] | No
         event = {"timestamp": datetime.now(timezone.utc).isoformat(),
                  "event_type": event_type, "details": details, "previous_hash": previous}
         event["hash"] = hashlib.sha256(_canonical(event)).hexdigest()
-        line = _canonical(event) + b"\\n"
+        line = _canonical(event) + b"\n"
         flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
         if hasattr(os, "O_NOFOLLOW"): flags |= os.O_NOFOLLOW
         fd = os.open(target, flags, stat.S_IRUSR | stat.S_IWUSR)
