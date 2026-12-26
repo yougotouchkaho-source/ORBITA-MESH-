@@ -66,8 +66,11 @@ class OrbitaMessage:
         if len(encoded) > MAX_MESSAGE_BYTES:
             raise ProtocolError("Message exceeds maximum size")
         envelope = {"body": body, "signature": _b64(identity.sign(encoded))}
+        wire = canonical_json(envelope)
+        if len(wire) > MAX_MESSAGE_BYTES:
+            raise ProtocolError("Signed message exceeds maximum wire size")
         return cls(body["message_id"], body["sender"], identity.public_key,
-                   app_id, topic, body["created_at"], payload), canonical_json(envelope)
+                   app_id, topic, body["created_at"], payload), wire
 
     @classmethod
     def verify(cls, encoded: bytes, trusted_fingerprints: set[str],
