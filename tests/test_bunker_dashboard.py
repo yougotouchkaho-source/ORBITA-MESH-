@@ -24,7 +24,7 @@ class BunkerDemoTests(unittest.TestCase):
     def test_snapshot_is_encrypted_and_verifiable(self):
         result = self.demo.create_snapshot("unit test")
         self.assertTrue(result["verification"]["valid"])
-        self.assertEqual(result["verification"]["files"], 4)
+        self.assertEqual(result["verification"]["files"], 5)
 
     def test_restore_rolls_back_local_business_database_together_with_files(self):
         task = self.demo.operations.create_task("Контрольная задача", "Диспетчер")
