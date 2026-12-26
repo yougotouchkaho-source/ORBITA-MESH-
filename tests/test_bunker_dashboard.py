@@ -26,6 +26,14 @@ class BunkerDemoTests(unittest.TestCase):
         self.assertTrue(result["verification"]["valid"])
         self.assertEqual(result["verification"]["files"], 4)
 
+    def test_restore_rolls_back_local_business_database_together_with_files(self):
+        task = self.demo.operations.create_task("Контрольная задача", "Диспетчер")
+        self.demo.create_snapshot("Снимок состояния предприятия")
+        self.demo.operations.set_task_status(task["id"], "done")
+        self.demo.restore_latest()
+        saved = next(x for x in self.demo.operations.dashboard()["tasks"] if x["id"] == task["id"])
+        self.assertEqual(saved["status"], "open")
+
     def test_internet_toggle_is_only_a_demo_flag(self):
         before = self.demo.state()["internet_available"]
         result = self.demo.toggle_internet()

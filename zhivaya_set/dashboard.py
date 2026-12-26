@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -81,6 +82,9 @@ class BunkerDemo:
 
     def create_snapshot(self, label: str = "Ручная контрольная точка") -> dict:
         with LOCK:
+            # Back up the live SQLite business ledger through SQLite's backup API
+            # before snapshotting the workspace; copying a live WAL database is unsafe.
+            self.operations.backup_to(self.workspace / "Система" / "operations.sqlite3")
             item = self.vault.create_snapshot(self.workspace, label[:120])
             check = self.vault.verify_snapshot(item.snapshot_id)
             self.log("backup", "Создан и проверен снимок " + item.snapshot_id[:12], "ok")
@@ -141,6 +145,13 @@ class BunkerDemo:
                 elif source.is_file():
                     target.parent.mkdir(parents=True, exist_ok=True)
                     target.write_bytes(source.read_bytes())
+            # Restore the operational database from the same verified snapshot.
+            saved_db = self.workspace / "Система" / "operations.sqlite3"
+            if saved_db.is_file():
+                replacement = self.root / "operations.sqlite3.restore"
+                replacement.write_bytes(saved_db.read_bytes())
+                os.replace(replacement, self.root / "operations.sqlite3")
+                self.operations = LocalOperations(self.root / "operations.sqlite3")
             self.incident_active = False
             self.log("recovery", "Демо восстановлено из проверенного снимка " + chosen["id"][:12], "ok")
             return {"message": "Тестовая папка восстановлена из проверенного зашифрованного снимка.",

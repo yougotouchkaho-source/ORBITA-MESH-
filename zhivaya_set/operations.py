@@ -111,6 +111,20 @@ class LocalOperations:
             (uuid.uuid4().hex, entity_type, entity_id, action, details[:500], int(time.time())),
         )
 
+    def backup_to(self, destination: str | Path) -> Path:
+        """Create a transactionally consistent SQLite backup at destination."""
+        target_path = Path(destination).expanduser().resolve()
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        source = self._connect()
+        target = sqlite3.connect(target_path)
+        try:
+            source.backup(target)
+            target.commit()
+        finally:
+            target.close()
+            source.close()
+        return target_path
+
     def dashboard(self) -> dict:
         with self._connect() as db:
             orders = [dict(row) for row in db.execute(
