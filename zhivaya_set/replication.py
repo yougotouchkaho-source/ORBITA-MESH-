@@ -273,17 +273,22 @@ class ReplicationManager:
             if not isinstance(files, list) or len(files) > MAX_FILES_PER_SNAPSHOT:
                 raise ReplicationError("Invalid manifest file list")
             references: dict[str, int] = {}
+            chunk_plain_sizes: dict[str, int] = {}
             total_bytes = 0
+            seen_paths: set[str] = set()
             for item in files:
                 if not isinstance(item, dict):
                     raise ReplicationError("Invalid manifest entry")
                 relative = self.vault._safe_relative(item.get("path", ""))
+                if relative in seen_paths:
+                    raise ReplicationError("Duplicate path in manifest")
+                seen_paths.add(relative)
                 size = item.get("size")
                 chunks = item.get("chunks")
                 if (not isinstance(size, int) or size < 0 or not isinstance(chunks, list)
                         or not isinstance(item.get("mtime_ns"), int)):
                     raise ReplicationError("Invalid file metadata")
-                if len(chunks) > (size // (1024 * 1024) + 1):
+                if len(chunks) > (size // (1024 * 1024) + 1) or (size > 0 and not chunks):
                     raise ReplicationError("File has an impossible chunk count")
                 total_bytes += size
                 for chunk_id in chunks:
@@ -291,6 +296,8 @@ class ReplicationManager:
                             or any(ch not in "0123456789abcdef" for ch in chunk_id)):
                         raise ReplicationError("Invalid chunk reference")
                     references[chunk_id] = 1
+            if not isinstance(manifest.get("created_at"), int) or not isinstance(manifest.get("label", ""), str):
+                raise ReplicationError("Invalid snapshot metadata")
             if len(references) != metadata["chunk_count"]:
                 raise ReplicationError("Declared chunk count mismatch")
             for chunk_id in references:
@@ -304,7 +311,11 @@ class ReplicationManager:
                     raw = staged.read_bytes()
                 if hashlib.sha256(raw).hexdigest() != chunk_id:
                     raise ReplicationError("Stored chunk hash mismatch")
-                self.vault._cipher.decrypt(raw[:12], raw[12:], b"ZHIVAYA-SET-CHUNK-v1")
+                plain_chunk = self.vault._cipher.decrypt(raw[:12], raw[12:], b"ZHIVAYA-SET-CHUNK-v1")
+                chunk_plain_sizes[chunk_id] = len(plain_chunk)
+            for item in files:
+                if sum(chunk_plain_sizes[chunk_id] for chunk_id in item["chunks"]) != item["size"]:
+                    raise ReplicationError("Manifest file size does not match its chunks")
 
             snapshot_path = self.vault.snapshots / f"{snapshot_id}.manifest"
             if snapshot_path.exists():
