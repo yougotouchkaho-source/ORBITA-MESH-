@@ -65,9 +65,14 @@ class ReplicationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_corrupted_chunk_is_rejected(self):
         transfer_id = uuid.uuid4().hex
+        raw = bytes(28)
+        chunk_id = hashlib.sha256(raw).hexdigest()
+        await self._message(transfer_id, "begin", snapshot_id="1" * 32,
+                            manifest_sha256="2" * 64, manifest_parts=1,
+                            manifest_bytes=1, chunk_count=1)
         with self.assertRaises(Exception):
-            await self._message(transfer_id, "chunk", chunk_id="0" * 64,
-                                data=base64.b64encode(b"tampered").decode("ascii"))
+            await self._message(transfer_id, "chunk", chunk_id=chunk_id,
+                                data=base64.b64encode(raw).decode("ascii"))
 
 
 if __name__ == "__main__":
