@@ -86,6 +86,16 @@ def init_db() -> None:
             )
         """)
         db.execute("CREATE INDEX IF NOT EXISTS idx_messages_created ON messages(created_at)")
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS peers (
+                fingerprint TEXT PRIMARY KEY,
+                public_key BLOB NOT NULL,
+                address TEXT NOT NULL,
+                tcp_port INTEGER NOT NULL,
+                node_name TEXT NOT NULL,
+                last_seen REAL NOT NULL
+            )
+        """)
         db.execute("PRAGMA journal_mode=WAL")
         db.execute("PRAGMA busy_timeout=5000")
         db.commit()
@@ -285,6 +295,44 @@ def list_messages(limit: int = 50, peer_fp: str | None = None) -> list[tuple]:
         ).fetchall()
 
 
+def save_discovered_peer(peer: dict[str, Any]) -> None:
+    """Persist a signature-verified LAN peer, keyed by its identity fingerprint."""
+    required = {"fingerprint", "public_key", "address", "tcp_port", "node_name", "timestamp"}
+    if not required.issubset(peer):
+        raise ValueError("Incomplete discovered peer")
+    if fingerprint(peer["public_key"]) != peer["fingerprint"]:
+        raise ValueError("Peer public key does not match fingerprint")
+    if not 1 <= int(peer["tcp_port"]) <= 65535:
+        raise ValueError("Invalid peer TCP port")
+    init_db()
+    with closing(sqlite3.connect(DB_FILE, timeout=5)) as db:
+        db.execute("PRAGMA busy_timeout=5000")
+        db.execute("""INSERT INTO peers(fingerprint,public_key,address,tcp_port,node_name,last_seen)
+                      VALUES(?,?,?,?,?,?)
+                      ON CONFLICT(fingerprint) DO UPDATE SET
+                        public_key=excluded.public_key, address=excluded.address,
+                        tcp_port=excluded.tcp_port, node_name=excluded.node_name,
+                        last_seen=excluded.last_seen""",
+                   (peer["fingerprint"], peer["public_key"], peer["address"],
+                    int(peer["tcp_port"]), peer["node_name"], float(peer["timestamp"])))
+        db.commit()
+
+
+def list_peers() -> list[tuple]:
+    """Return previously discovered peers, newest sightings first."""
+    init_db()
+    with closing(sqlite3.connect(DB_FILE)) as db:
+        return db.execute("""SELECT fingerprint,address,tcp_port,node_name,last_seen
+                              FROM peers ORDER BY last_seen DESC""").fetchall()
+
+
+def get_peer(peer_fp: str) -> tuple | None:
+    init_db()
+    with closing(sqlite3.connect(DB_FILE)) as db:
+        return db.execute("""SELECT fingerprint,address,tcp_port,node_name,last_seen
+                              FROM peers WHERE fingerprint=?""", (peer_fp,)).fetchone()
+
+
 def make_discovery_beacon(identity: Ed25519PrivateKey, tcp_port: int, *,
                           node_name: str | None = None, now: int | None = None) -> bytes:
     """Create a signed, self-identifying LAN discovery beacon."""
@@ -376,6 +424,7 @@ def cmd_discover(args: argparse.Namespace) -> int:
             if peer["fingerprint"] == local_fp:
                 continue
             peer["address"] = address[0]
+            save_discovered_peer(peer)
             seen[peer["fingerprint"]] = peer
     if not seen:
         print("No ORBITA peers discovered on this LAN.")
@@ -383,6 +432,28 @@ def cmd_discover(args: argparse.Namespace) -> int:
     for peer in sorted(seen.values(), key=lambda item: item["fingerprint"]):
         print(f'{peer["fingerprint"]}  {peer["address"]}:{peer["tcp_port"]}  {peer["node_name"]}')
     return 0
+
+
+def cmd_peers(_: argparse.Namespace) -> int:
+    peers = list_peers()
+    if not peers:
+        print("No discovered peers. Run: orbita discover")
+        return 0
+    for peer_fp, address, port, node_name, last_seen in peers:
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(last_seen))
+        print(f"{peer_fp}  {address}:{port}  {node_name}  seen {stamp}")
+    return 0
+
+
+def cmd_send_to(args: argparse.Namespace) -> int:
+    peer_fp = args.fingerprint.lower().replace(":", "")
+    if len(peer_fp) != 64 or any(c not in "0123456789abcdef" for c in peer_fp):
+        raise ValueError("Fingerprint must be 64 hexadecimal characters")
+    peer = get_peer(peer_fp)
+    if peer is None:
+        raise ValueError("Peer not found. Run orbita discover first")
+    _, address, port, _, _ = peer
+    return cmd_send(argparse.Namespace(host=address, port=port, text=args.text))
 
 
 def handle_connection(conn: socket.socket, identity: Ed25519PrivateKey) -> None:
@@ -503,6 +574,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--limit", type=int, default=50)
     p.add_argument("--peer", help="filter by full peer fingerprint")
     p.set_defaults(func=cmd_history)
+    p = sub.add_parser("peers", help="list peers discovered on the local network")
+    p.set_defaults(func=cmd_peers)
+    p = sub.add_parser("send-to", help="send to a discovered peer by full fingerprint")
+    p.add_argument("fingerprint")
+    p.add_argument("--text", required=True)
+    p.set_defaults(func=cmd_send_to)
     p = sub.add_parser("trust", help="trust a peer by verified fingerprint")
     p.add_argument("fingerprint")
     p.set_defaults(func=cmd_trust)
