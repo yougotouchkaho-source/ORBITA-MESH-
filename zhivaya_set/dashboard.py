@@ -296,6 +296,7 @@ def run_demo(data_dir: str | Path = "./bunker-demo-data", port: int = 8000) -> N
 def main() -> int:
     import argparse
     parser = argparse.ArgumentParser(description="Цифровой бункер — локальная демоверсия")
+    parser.add_argument("command", nargs="?", choices=["demo"], default="demo")
     parser.add_argument("--data", default="./bunker-demo-data")
     parser.add_argument("--port", type=int, default=8000)
     args = parser.parse_args()
