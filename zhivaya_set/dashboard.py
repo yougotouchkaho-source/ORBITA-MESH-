@@ -220,8 +220,9 @@ refresh();setInterval(refresh,5000);
 </script></body></html>"""
 
 
-def run_demo(data_dir: str | Path = "./bunker-demo-data", host: str = "127.0.0.1",
-             port: int = 8000) -> None:
+def run_demo(data_dir: str | Path = "./bunker-demo-data", port: int = 8000) -> None:
+    # The unauthenticated demo control API must never be exposed on a LAN interface.
+    host = "127.0.0.1"
     app = BunkerDemo(Path(data_dir))
 
     class Handler(BaseHTTPRequestHandler):
@@ -296,10 +297,9 @@ def main() -> int:
     import argparse
     parser = argparse.ArgumentParser(description="Цифровой бункер — локальная демоверсия")
     parser.add_argument("--data", default="./bunker-demo-data")
-    parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
     args = parser.parse_args()
-    run_demo(args.data, args.host, args.port)
+    run_demo(args.data, args.port)
     return 0
 
 
