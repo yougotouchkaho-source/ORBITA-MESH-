@@ -32,6 +32,13 @@ class LocalOperationsTests(unittest.TestCase):
         state = self.ops.dashboard()
         self.assertTrue(any(x["entity_id"] == before["sku"] for x in state["audit"]))
 
+    def test_production_progress_is_transactional_and_cannot_exceed_plan(self):
+        order = self.ops.dashboard()["work_orders"][0]
+        result = self.ops.advance_work_order(order["id"], 2)
+        self.assertEqual(result["completed_units"], order["completed_units"] + 2)
+        with self.assertRaises(OperationsError):
+            self.ops.advance_work_order(order["id"], 100000)
+
     def test_stock_cannot_become_negative(self):
         with self.assertRaises(OperationsError):
             self.ops.adjust_stock("MAT-STEEL", -100000, "Недопустимое списание")

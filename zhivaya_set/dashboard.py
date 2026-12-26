@@ -222,7 +222,7 @@ el('internet').innerHTML=s.internet_available?'<span class="dot"></span>Дост
 el('mode').textContent=s.internet_available?'Обычный режим демо':'Автономный режим (симуляция)';
 el('files').textContent=s.workspace.files;el('size').textContent=(s.workspace.bytes/1024).toFixed(1)+' КБ данных';
 el('snapshots').textContent=s.snapshot_count;
-el('orders').innerHTML=s.operations.work_orders.map(o=>'<div class="row"><span><b>'+esc(o.code)+'</b><br><span class="hint">'+esc(o.title)+' · '+esc(o.line)+' · '+o.completed_units+'/'+o.planned_units+'</span></span><span class="status">'+esc(o.status)+'</span></div>').join('');
+el('orders').innerHTML=s.operations.work_orders.map(o=>'<div class="row"><span><b>'+esc(o.code)+'</b><br><span class="hint">'+esc(o.title)+' · '+esc(o.line)+' · '+o.completed_units+'/'+o.planned_units+'</span></span><span><span class="status">'+esc(o.status)+'</span><br><button style="padding:5px 8px" onclick="advanceOrder(\''+esc(o.id)+'\',1)">+1 шт.</button></span></div>').join('');
 el('tasks').innerHTML=s.operations.tasks.map(t=>'<div class="row"><span>'+esc(t.title)+'<br><span class="hint">'+esc(t.owner)+' · '+esc(t.priority)+'</span></span><button style="padding:7px 10px" onclick="taskStatus(\''+esc(t.id)+'\',\''+(t.status==='done'?'open':'done')+'\')">'+(t.status==='done'?'Вернуть':'Выполнено')+'</button></div>').join('');
 el('stock').innerHTML=s.operations.stock.map(x=>'<div class="row"><span>'+esc(x.title)+'<br><span class="hint">'+esc(x.sku)+'</span></span><span><b>'+x.quantity+' '+esc(x.unit)+'</b><br><button style="padding:4px 8px" onclick="adjustStock(\''+esc(x.sku)+'\',-1)">−1</button> <button style="padding:4px 8px" onclick="adjustStock(\''+esc(x.sku)+'\',1)">+1</button></span></div>').join('');
 el('events').innerHTML=s.events.map(e=>'<div class="event"><time>'+esc(e.time.slice(11,19))+'</time><div><div class="k">'+esc(e.category)+'</div><p>'+esc(e.message)+'</p></div></div>').join('')||'Событий пока нет';
@@ -234,6 +234,7 @@ async function postJson(path,data){const r=await fetch(path,{method:'POST',heade
 async function createTask(){try{const j=await postJson('/api/task',{title:el('taskTitle').value,owner:el('taskOwner').value,priority:'normal'});el('notice').textContent='Задача создана: '+j.title;el('taskTitle').value='';await refresh()}catch(e){el('notice').textContent=e.message}}
 async function taskStatus(id,status){try{await postJson('/api/task/status',{id:id,status:status});await refresh()}catch(e){el('notice').textContent=e.message}}
 async function adjustStock(sku,delta){try{const j=await postJson('/api/stock',{sku:sku,delta:delta,reason:delta>0?'Демо-приёмка':'Демо-списание'});el('notice').textContent='Остаток обновлён: '+j.quantity;await refresh()}catch(e){el('notice').textContent=e.message}}
+async function advanceOrder(id,units){try{const j=await postJson('/api/order/progress',{id:id,units:units});el('notice').textContent='Задание '+j.code+': '+j.completed_units+'/'+j.planned_units;await refresh()}catch(e){el('notice').textContent=e.message}}
 refresh();setInterval(refresh,5000);
 </script></body></html>"""
 
@@ -295,6 +296,9 @@ def run_demo(data_dir: str | Path = "./bunker-demo-data", port: int = 8000) -> N
                 elif path == "/api/task/status":
                     result = app.operations.set_task_status(
                         str(payload.get("id", "")), str(payload.get("status", "")))
+                elif path == "/api/order/progress":
+                    result = app.operations.advance_work_order(
+                        str(payload.get("id", "")), payload.get("units", 1))
                 elif path == "/api/stock":
                     result = app.operations.adjust_stock(
                         str(payload.get("sku", "")), payload.get("delta", 0),

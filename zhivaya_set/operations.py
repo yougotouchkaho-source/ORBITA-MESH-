@@ -156,6 +156,34 @@ class LocalOperations:
             self._audit(db, "task", task_id, "status_changed", status)
         return {"id": task_id, "title": row["title"], "status": status}
 
+    def advance_work_order(self, order_id: str, units: int = 1) -> dict:
+        try:
+            units = int(units)
+        except (TypeError, ValueError):
+            raise OperationsError("Количество выпущенных единиц должно быть целым числом")
+        if units < 1 or units > 10000:
+            raise OperationsError("За один шаг можно выпустить от 1 до 10 000 единиц")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT code,planned_units,completed_units FROM work_order WHERE id=?",
+                (order_id,),
+            ).fetchone()
+            if row is None:
+                raise OperationsError("Производственное задание не найдено")
+            completed = int(row["completed_units"]) + units
+            if completed > int(row["planned_units"]):
+                raise OperationsError("Нельзя выпустить больше запланированного объёма")
+            status = "completed" if completed == int(row["planned_units"]) else "in_progress"
+            db.execute(
+                "UPDATE work_order SET completed_units=?,status=?,updated_at=? WHERE id=?",
+                (completed, status, int(time.time()), order_id),
+            )
+            self._audit(db, "work_order", order_id, "production_progress",
+                        "completed=%s/%s" % (completed, row["planned_units"]))
+        return {"id": order_id, "code": row["code"], "completed_units": completed,
+                "planned_units": int(row["planned_units"]), "status": status}
+
     def adjust_stock(self, sku: str, delta: float, reason: str) -> dict:
         sku, reason = sku.strip(), reason.strip()
         if not sku or len(reason) < 3 or len(reason) > 160:
