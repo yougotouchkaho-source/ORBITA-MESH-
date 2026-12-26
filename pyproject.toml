@@ -11,7 +11,8 @@ dependencies = ["cryptography>=42.0"]
 
 [project.scripts]
 orbita = "orbita:main"
+bunker-demo = "zhivaya_set.dashboard:main"
 
 [tool.setuptools]
-py-modules = ["orbita"]
-packages = ["orbita_sdk"]
+py-modules = ["orbita", "bunker"]
+packages = ["orbita_sdk", "zhivaya_set"]
