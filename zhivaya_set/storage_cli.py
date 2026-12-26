@@ -1,17 +1,36 @@
 from __future__ import annotations
-import argparse, os
+import argparse, json, os
 from .storage import KopiaBackend, seaweedfs_probes, StorageError
+from .control import ControlPlaneError, load_config, append_audit, verify_audit
 
 def main():
-    parser=argparse.ArgumentParser(prog="bunker-storage", description="Digital Bunker Kopia/SeaweedFS operations")
+    parser=argparse.ArgumentParser(prog="bunker-storage", description="Digital Bunker storage and control plane")
     sub=parser.add_subparsers(dest="action", required=True)
     sub.add_parser("status", help="Read repository inventory and endpoint reachability")
     snap=sub.add_parser("snapshot", help="Create a Kopia snapshot of an existing directory")
     snap.add_argument("source"); snap.add_argument("--description", default="")
     verify=sub.add_parser("verify", help="Verify snapshot content (downloads repository data)")
     verify.add_argument("--percent", type=int, default=1)
-    args=parser.parse_args(); backend=KopiaBackend()
+    control=sub.add_parser("control", help="Validate topology and inspect the operator journal")
+    csub=control.add_subparsers(dest="control_action", required=True)
+    validate=csub.add_parser("validate"); validate.add_argument("config")
+    audit=csub.add_parser("audit-verify"); audit.add_argument("--journal", default="/var/lib/digital-bunker/audit.jsonl")
+    record=csub.add_parser("audit-record"); record.add_argument("event_type"); record.add_argument("--details", default="{}")
+    record.add_argument("--journal", default="/var/lib/digital-bunker/audit.jsonl")
+    args=parser.parse_args()
     try:
+        if args.action=="control":
+            if args.control_action=="validate":
+                print(json.dumps(load_config(args.config),ensure_ascii=False,indent=2))
+            elif args.control_action=="audit-verify":
+                print(json.dumps(verify_audit(args.journal),ensure_ascii=False,indent=2))
+            else:
+                details=json.loads(args.details)
+                if not isinstance(details,dict): raise ControlPlaneError("--details must be a JSON object")
+                event=append_audit(args.journal,args.event_type,details)
+                print(json.dumps({"recorded":True,"hash":event["hash"]},indent=2))
+            return 0
+        backend=KopiaBackend()
         if args.action=="status":
             print("Kopia version:", backend.version())
             print("Repository:", backend.repository_status())
@@ -24,7 +43,7 @@ def main():
             else: print("SeaweedFS endpoints are not configured.")
         elif args.action=="snapshot": print(backend.create_snapshot(args.source,args.description))
         elif args.action=="verify": print(backend.verify(args.percent))
-    except (StorageError, ValueError, OSError) as exc:
+    except (StorageError, ControlPlaneError, ValueError, OSError) as exc:
         parser.exit(2, f"ERROR: {exc}\n")
     return 0
 
