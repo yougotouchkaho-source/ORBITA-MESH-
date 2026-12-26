@@ -14,4 +14,4 @@ orbita = "orbita:main"
 
 [tool.setuptools]
 py-modules = ["orbita"]
-packages = ["orbita_sdk"]
+packages = ["orbita_sdk", "zhivaya_set"]
