@@ -7,6 +7,7 @@ mutate infrastructure.
 from __future__ import annotations
 
 import hashlib
+import fcntl
 import json
 import os
 import re
@@ -119,22 +120,31 @@ def append_audit(path: str | Path, event_type: str, details: dict[str, Any] | No
     target.parent.mkdir(parents=True, exist_ok=True)
     if target.exists() and target.is_symlink():
         raise ControlPlaneError("Audit path must not be a symlink")
-    previous = verify_audit(target)["last_hash"] if target.exists() else "0" * 64
-    event = {"timestamp": datetime.now(timezone.utc).isoformat(),
-             "event_type": event_type, "details": details, "previous_hash": previous}
-    event["hash"] = hashlib.sha256(_canonical(event)).hexdigest()
-    line = _canonical(event) + b"\n"
-    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
-    if hasattr(os, "O_NOFOLLOW"):
-        flags |= os.O_NOFOLLOW
-    fd = os.open(target, flags, stat.S_IRUSR | stat.S_IWUSR)
+    lock_path = target.with_name(target.name + ".lock")
+    lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, stat.S_IRUSR | stat.S_IWUSR)
     try:
-        os.write(fd, line)
-        os.fsync(fd)
-        os.fchmod(fd, stat.S_IRUSR | stat.S_IWUSR)
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        previous = verify_audit(target)["last_hash"] if target.exists() else "0" * 64
+        event = {"timestamp": datetime.now(timezone.utc).isoformat(),
+                 "event_type": event_type, "details": details, "previous_hash": previous}
+        event["hash"] = hashlib.sha256(_canonical(event)).hexdigest()
+        line = _canonical(event) + b"\\n"
+        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+        if hasattr(os, "O_NOFOLLOW"): flags |= os.O_NOFOLLOW
+        fd = os.open(target, flags, stat.S_IRUSR | stat.S_IWUSR)
+        try:
+            view = memoryview(line)
+            while view:
+                written = os.write(fd, view)
+                view = view[written:]
+            os.fsync(fd)
+            os.fchmod(fd, stat.S_IRUSR | stat.S_IWUSR)
+        finally:
+            os.close(fd)
+        return event
     finally:
-        os.close(fd)
-    return event
+        fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        os.close(lock_fd)
 
 def verify_audit(path: str | Path) -> dict[str, Any]:
     target = Path(path)
