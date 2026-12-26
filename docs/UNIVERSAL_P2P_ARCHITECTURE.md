@@ -31,7 +31,8 @@ point, or be supported by a platform adapter. App-store sandbox rules apply.
   sender public key and Ed25519 signature.
 - Transport: length-prefixed TCP frames in the initial SDK.
 - Delivery: receiver validates size, freshness, trust and signature before
-  dispatching a topic handler.
+  dispatching a topic handler; sender validates the receiver's signed
+  acknowledgment against the expected peer fingerprint and message ID.
 - Future transports: IPv6 candidate exchange, ICE/STUN-style NAT traversal,
   QUIC, WebRTC data channels and opt-in peer relays.
 
@@ -51,16 +52,18 @@ the underlying internet.
 ## Current implementation scope
 
 The 0.2 SDK provides persistent identities, signed message envelopes, explicit
-peer trust, a direct TCP node, topic subscriptions and a localhost HTTP bridge.
-It is an experimental developer preview. It does not yet implement NAT
-traversal, automatic global discovery, encrypted transport sessions, native
-mobile runtimes, browser transports, automatic app interception, file sync,
-CRDT replication or a security audit. Do not market those as completed.
+peer trust, a direct TCP node, topic subscriptions, signed delivery
+acknowledgments and a localhost HTTP bridge. Message contents are not encrypted
+by this initial SDK transport. It is an experimental developer preview. It
+does not yet implement NAT traversal, automatic global discovery, encrypted
+transport sessions, native mobile runtimes, browser transports, automatic app
+interception, file sync, CRDT replication or a security audit. Do not market
+those as completed.
 
 ## Security work required before production
 
-- Replace the prototype transport with mutually authenticated ephemeral
-  key agreement and AEAD-encrypted sessions.
+- Add mutually authenticated ephemeral key agreement and AEAD-encrypted
+  transport sessions.
 - Add handshake transcript binding, key rotation and replay persistence.
 - Add quotas, backpressure, connection limits and resource accounting.
 - Define schema/version negotiation and canonical payload validation.
