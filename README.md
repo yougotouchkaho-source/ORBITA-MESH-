@@ -12,6 +12,7 @@ The repository keeps the earlier experimental LAN CLI in orbita.py and the new S
 - Signed ephemeral X25519 handshake, transcript binding and HKDF-SHA256 session key derivation.
 - Directional AES-256-GCM encryption and authentication for message and acknowledgment frames.
 - Direct TCP node with topic subscriptions, bounded frames and in-memory replay checks.
+- Signed IPv4 multicast discovery for same-LAN peers, with persistent SQLite peer records.
 - Token-protected localhost HTTP bridge for legacy software that explicitly calls a local endpoint.
 - Unit tests and a direct TCP integration test, including the encrypted session path.
 
@@ -43,7 +44,7 @@ Python 3.10+:
 
     asyncio.run(main())
 
-See examples/two_nodes.py for a minimal node example.
+See examples/two_nodes.py for a minimal node example and examples/lan_discovery.py for signed LAN discovery.
 
 ## Legacy application bridge
 
@@ -72,7 +73,8 @@ The current encrypted transport is a direct TCP prototype. It does not yet
 provide NAT traversal, internet-wide discovery, automatic relay, IPv6 candidate
 exchange, native mobile runtimes, browser transports, file sync, CRDT
 replication, persistent replay protection, resource quotas, or an independent
-security audit. The handshake uses ephemeral X25519 keys authenticated by
+security audit. LAN multicast discovery is limited to the local IPv4 multicast
+domain and can be blocked by Wi-Fi isolation, firewalls or network equipment. The handshake uses ephemeral X25519 keys authenticated by
 trusted Ed25519 identities; this implementation is experimental and has not
 been independently reviewed. Do not use it for sensitive production workloads.
 
