@@ -35,6 +35,9 @@ point, or be supported by a platform adapter. App-store sandbox rules apply.
 - Message envelope: canonical JSON, app ID, topic, timestamp, message ID,
   sender public key and Ed25519 signature.
 - Transport: length-prefixed TCP frames.
+- Local discovery: signed IPv4 multicast announcements on 239.192.77.77:47777;
+  peers are stored in a local SQLite peer book. Discovery is LAN-only and does
+  not imply trust or internet-wide reachability.
 - Delivery: receiver validates the authenticated peer, decrypts and verifies
   the message before dispatching a topic handler; acknowledgments are returned
   inside the encrypted session and bound to the message ID and receiver ID.
@@ -61,7 +64,8 @@ the underlying internet.
 The 0.2 SDK provides persistent identities, signed message envelopes, explicit
 peer trust, an authenticated ephemeral key exchange, directional AES-256-GCM
 transport encryption, a direct TCP node, topic subscriptions, encrypted
-delivery acknowledgments and a localhost HTTP bridge. It is an experimental
+delivery acknowledgments, signed LAN multicast discovery with persistent
+SQLite peer records, and a localhost HTTP bridge. It is an experimental
 developer preview. It does not yet implement NAT traversal, automatic global
 discovery, native mobile runtimes, browser transports, automatic app
 interception, file sync, CRDT replication, persistent replay protection or a
