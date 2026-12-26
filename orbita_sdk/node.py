@@ -21,7 +21,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from .identity import NodeIdentity
 from .protocol import MAX_MESSAGE_BYTES, OrbitaMessage, ProtocolError, canonical_json
 
-MAX_FRAME = MAX_MESSAGE_BYTES + 64
+MAX_FRAME = MAX_MESSAGE_BYTES + 512
 HANDSHAKE_PROTOCOL = "orbita-session/1"
 HANDSHAKE_SKEW = 180
 Handler = Callable[[OrbitaMessage], Any | Awaitable[Any]]
@@ -253,6 +253,7 @@ class OrbitaNode:
 
     async def _accept(self, reader: asyncio.StreamReader,
                       writer: asyncio.StreamWriter) -> None:
+        session: _Session | None = None
         try:
             session = await self._server_handshake(reader, writer)
             encrypted = await asyncio.wait_for(_read_frame(reader), timeout=15)
@@ -276,9 +277,9 @@ class OrbitaNode:
             await _write_frame(writer, session.encrypt(ack))
         except Exception as exc:
             try:
-                await _write_frame(writer, json.dumps(
-                    {"accepted": False, "error": str(exc)[:240]},
-                    separators=(",", ":")).encode())
+                error = canonical_json({"accepted": False, "error": str(exc)[:240]})
+                response = session.encrypt(error) if session is not None else error
+                await _write_frame(writer, response)
             except Exception:
                 pass
         finally:
