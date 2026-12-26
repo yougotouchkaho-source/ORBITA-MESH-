@@ -8,6 +8,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from .vault import Vault, VaultError
+from .operations import LocalOperations, OperationsError
 
 VERSION = "0.2.0"
 LOCK = threading.RLock()
@@ -25,6 +26,7 @@ class BunkerDemo:
         self.workspace = self.root / "company_workspace"
         self.workspace.mkdir(parents=True, exist_ok=True)
         self.vault = Vault.open(self.root / "encrypted_vault", self.root / "bunker.key")
+        self.operations = LocalOperations(self.root / "operations.sqlite3")
         self.internet_available = True
         self.incident_active = False
         self.events: list[dict] = []
@@ -60,12 +62,13 @@ class BunkerDemo:
         with LOCK:
             files = [p for p in self.workspace.rglob("*") if p.is_file() and not p.is_symlink()]
             snapshots = self.snapshots()
+            operations = self.operations.dashboard()
             return {
                 "product": "Цифровой бункер", "version": VERSION, "mode": "LOCAL_DEMO",
                 "core": "running", "internet_available": self.internet_available,
                 "incident_active": self.incident_active,
                 "workspace": {"files": len(files), "bytes": sum(p.stat().st_size for p in files)},
-                "snapshot_count": len(snapshots), "snapshots": snapshots[:12],
+                "snapshot_count": len(snapshots), "snapshots": snapshots[:12], "operations": operations,
                 "events": list(self.events),
                 "capabilities": {
                     "encrypted_snapshots": "implemented", "restore": "implemented",
@@ -200,6 +203,14 @@ button:hover{background:#24435e}button.primary{background:#17664f;border-color:#
 <div class="row"><span>Резервное питание</span><span class="status" style="color:var(--amber)">НУЖНО ОБОРУДОВАНИЕ</span></div>
 <div class="row"><span>Промышленное управление</span><span class="status" style="color:var(--amber)">НЕ РЕАЛИЗОВАНО</span></div>
 </div></section>
+<section class="card" style="margin-top:15px"><h3 class="section-title">Локальная операционная система предприятия · демонстрационные данные</h3>
+<div class="layout"><div><div class="k">ПРОИЗВОДСТВЕННЫЕ ЗАДАНИЯ</div><div id="orders"></div></div>
+<div><div class="k">СКЛАДСКИЕ ОСТАТКИ · локальная SQLite-база</div><div id="stock"></div></div></div>
+<div style="margin-top:15px"><div class="k">ЗАДАЧИ СОТРУДНИКОВ</div><div id="tasks"></div></div>
+<div class="actions" style="margin-top:14px">
+<div><input id="taskTitle" placeholder="Новая задача" style="width:100%;padding:11px;border-radius:9px;background:#0d1723;color:#edf5fc;border:1px solid #35516b;margin-bottom:7px"><input id="taskOwner" placeholder="Исполнитель / отдел" style="width:100%;padding:11px;border-radius:9px;background:#0d1723;color:#edf5fc;border:1px solid #35516b;margin-bottom:7px"><button class="primary" onclick="createTask()">＋ Создать задачу</button></div>
+<div class="hint">Операции сохраняются в локальной базе данных на этом компьютере. Интернет для этих демонстрационных действий не нужен.</div>
+</div></section>
 <section class="layout" style="margin-top:15px"><div class="card"><h3 class="section-title">Журнал событий</h3><div class="events" id="events">Загрузка…</div></div>
 <div class="card"><h3 class="section-title">История контрольных точек</h3><div id="history">Загрузка…</div></div></section>
 <div class="footer">ЦИФРОВОЙ БУНКЕР · ЛОКАЛЬНАЯ ДЕМОНСТРАЦИЯ · НЕ ПРЕДНАЗНАЧЕНО ДЛЯ ПРОИЗВОДСТВЕННОГО ИСПОЛЬЗОВАНИЯ</div>
@@ -211,11 +222,18 @@ el('internet').innerHTML=s.internet_available?'<span class="dot"></span>Дост
 el('mode').textContent=s.internet_available?'Обычный режим демо':'Автономный режим (симуляция)';
 el('files').textContent=s.workspace.files;el('size').textContent=(s.workspace.bytes/1024).toFixed(1)+' КБ данных';
 el('snapshots').textContent=s.snapshot_count;
+el('orders').innerHTML=s.operations.work_orders.map(o=>'<div class="row"><span><b>'+esc(o.code)+'</b><br><span class="hint">'+esc(o.title)+' · '+esc(o.line)+' · '+o.completed_units+'/'+o.planned_units+'</span></span><span class="status">'+esc(o.status)+'</span></div>').join('');
+el('tasks').innerHTML=s.operations.tasks.map(t=>'<div class="row"><span>'+esc(t.title)+'<br><span class="hint">'+esc(t.owner)+' · '+esc(t.priority)+'</span></span><button style="padding:7px 10px" onclick="taskStatus(\''+esc(t.id)+'\',\''+(t.status==='done'?'open':'done')+'\')">'+(t.status==='done'?'Вернуть':'Выполнено')+'</button></div>').join('');
+el('stock').innerHTML=s.operations.stock.map(x=>'<div class="row"><span>'+esc(x.title)+'<br><span class="hint">'+esc(x.sku)+'</span></span><span><b>'+x.quantity+' '+esc(x.unit)+'</b><br><button style="padding:4px 8px" onclick="adjustStock(\''+esc(x.sku)+'\',-1)">−1</button> <button style="padding:4px 8px" onclick="adjustStock(\''+esc(x.sku)+'\',1)">+1</button></span></div>').join('');
 el('events').innerHTML=s.events.map(e=>'<div class="event"><time>'+esc(e.time.slice(11,19))+'</time><div><div class="k">'+esc(e.category)+'</div><p>'+esc(e.message)+'</p></div></div>').join('')||'Событий пока нет';
 el('history').innerHTML=s.snapshots.map(x=>'<div class="snapshot"><b>'+esc(x.label||'Контрольная точка')+'</b>'+esc(x.created)+'<div class="hint">'+x.files+' файлов · '+(x.bytes/1024).toFixed(1)+' КБ · '+esc(x.id.slice(0,12))+'</div></div>').join('')||'Снимков пока нет';
 el('notice').textContent=s.notice;
 }catch(e){el('notice').textContent='Ошибка связи с локальным ядром: '+e}}
 async function act(name){try{const r=await fetch('/api/'+name,{method:'POST'});const j=await r.json();el('notice').textContent=j.message||j.error||'Операция выполнена';await refresh()}catch(e){el('notice').textContent='Ошибка: '+e}}
+async function postJson(path,data){const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const j=await r.json();if(!r.ok)throw new Error(j.error||'Ошибка операции');return j}
+async function createTask(){try{const j=await postJson('/api/task',{title:el('taskTitle').value,owner:el('taskOwner').value,priority:'normal'});el('notice').textContent='Задача создана: '+j.title;el('taskTitle').value='';await refresh()}catch(e){el('notice').textContent=e.message}}
+async function taskStatus(id,status){try{await postJson('/api/task/status',{id:id,status:status});await refresh()}catch(e){el('notice').textContent=e.message}}
+async function adjustStock(sku,delta){try{const j=await postJson('/api/stock',{sku:sku,delta:delta,reason:delta>0?'Демо-приёмка':'Демо-списание'});el('notice').textContent='Остаток обновлён: '+j.quantity;await refresh()}catch(e){el('notice').textContent=e.message}}
 refresh();setInterval(refresh,5000);
 </script></body></html>"""
 
@@ -260,9 +278,27 @@ def run_demo(data_dir: str | Path = "./bunker-demo-data", port: int = 8000) -> N
                 return self.json(400, {"error": "invalid_content_length"})
             if length > 16384:
                 return self.json(413, {"error": "request_too_large"})
+            raw = self.rfile.read(length) if length else b"{}"
+            try:
+                payload = json.loads(raw.decode("utf-8"))
+                if not isinstance(payload, dict):
+                    raise ValueError("JSON body must be an object")
+            except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+                return self.json(400, {"error": "invalid_json"})
             try:
                 if path == "/api/snapshot":
                     result = app.create_snapshot()
+                elif path == "/api/task":
+                    result = app.operations.create_task(
+                        payload.get("title", ""), payload.get("owner", ""),
+                        payload.get("priority", "normal"))
+                elif path == "/api/task/status":
+                    result = app.operations.set_task_status(
+                        str(payload.get("id", "")), str(payload.get("status", "")))
+                elif path == "/api/stock":
+                    result = app.operations.adjust_stock(
+                        str(payload.get("sku", "")), payload.get("delta", 0),
+                        str(payload.get("reason", "")))
                 elif path == "/api/internet":
                     result = app.toggle_internet()
                 elif path == "/api/attack":
@@ -274,7 +310,7 @@ def run_demo(data_dir: str | Path = "./bunker-demo-data", port: int = 8000) -> N
                 else:
                     return self.json(404, {"error": "not_found"})
                 self.json(200, result)
-            except (VaultError, OSError, ValueError) as exc:
+            except (VaultError, OperationsError, OSError, ValueError) as exc:
                 self.json(400, {"error": str(exc)})
 
         def log_message(self, fmt: str, *args) -> None:
