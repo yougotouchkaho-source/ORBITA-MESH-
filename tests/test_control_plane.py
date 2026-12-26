@@ -51,7 +51,7 @@ def test_audit_chain_and_tamper_detection(tmp_path):
     rows = journal.read_text().splitlines()
     row = json.loads(rows[0]); row["details"]["job"] = "tampered"
     rows[0] = json.dumps(row)
-    journal.write_text("\\n".join(rows) + "\\n")
+    journal.write_text("\n".join(rows) + "\n")
     with pytest.raises(ControlPlaneError, match="hash mismatch"):
         verify_audit(journal)
 
