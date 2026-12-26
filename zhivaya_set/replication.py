@@ -61,6 +61,16 @@ class ReplicationManager:
                     bytes_sent INTEGER NOT NULL,
                     PRIMARY KEY(snapshot_id, peer_fingerprint)
                 );
+                CREATE TABLE IF NOT EXISTS replica_job (
+                    snapshot_id TEXT NOT NULL,
+                    peer_fingerprint TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    next_attempt INTEGER NOT NULL DEFAULT 0,
+                    updated_at INTEGER NOT NULL,
+                    last_error TEXT,
+                    PRIMARY KEY(snapshot_id, peer_fingerprint)
+                );
             """)
 
     def register_peer(self, peer: PeerAddress, desired_copies: int = 3) -> None:
@@ -147,6 +157,114 @@ class ReplicationManager:
                 db.execute("UPDATE replica_peer SET last_error=? WHERE fingerprint=?",
                            (str(exc)[:500], peer.fingerprint))
             raise
+
+    def enqueue_snapshot(self, snapshot_id: str) -> dict[str, Any]:
+        """Persist jobs for all enabled peers; one local copy is counted separately."""
+        self.vault._load_manifest(snapshot_id)
+        now = int(time.time())
+        with self.vault._connect() as db:
+            peers = db.execute(
+                "SELECT fingerprint FROM replica_peer WHERE enabled=1"
+            ).fetchall()
+            for (fingerprint,) in peers:
+                db.execute("""
+                    INSERT INTO replica_job(snapshot_id,peer_fingerprint,status,attempts,
+                                            next_attempt,updated_at,last_error)
+                    VALUES(?,?,'pending',0,?,?,NULL)
+                    ON CONFLICT(snapshot_id,peer_fingerprint) DO UPDATE SET
+                        status=CASE WHEN replica_job.status='complete'
+                                    THEN replica_job.status ELSE 'pending' END,
+                        next_attempt=MIN(replica_job.next_attempt,excluded.next_attempt),
+                        updated_at=excluded.updated_at
+                """, (snapshot_id, fingerprint, now, now))
+        return self.replication_status(snapshot_id)
+
+    def replication_status(self, snapshot_id: str) -> dict[str, Any]:
+        self.vault._load_manifest(snapshot_id)
+        with self.vault._connect() as db:
+            peer_rows = db.execute("""
+                SELECT p.fingerprint,p.enabled,r.received_at,j.status,j.attempts,
+                       j.next_attempt,j.last_error
+                FROM replica_peer p
+                LEFT JOIN replica_receipt r
+                  ON r.peer_fingerprint=p.fingerprint AND r.snapshot_id=?
+                LEFT JOIN replica_job j
+                  ON j.peer_fingerprint=p.fingerprint AND j.snapshot_id=?
+                ORDER BY p.fingerprint
+            """, (snapshot_id, snapshot_id)).fetchall()
+        remote = sum(1 for row in peer_rows if row[2] is not None)
+        target = 3
+        return {
+            "snapshot_id": snapshot_id,
+            "local_copy": True,
+            "confirmed_remote_copies": remote,
+            "confirmed_total_copies": 1 + remote,
+            "target_copies": target,
+            "protected": 1 + remote >= target,
+            "peers": [
+                {"fingerprint": row[0], "enabled": bool(row[1]),
+                 "received_at": row[2], "job_status": row[3],
+                 "attempts": row[4], "next_attempt": row[5], "last_error": row[6]}
+                for row in peer_rows
+            ],
+        }
+
+    def recover_stale_jobs(self, stale_after_seconds: int = 300) -> int:
+        cutoff = int(time.time()) - max(60, stale_after_seconds)
+        with self.vault._connect() as db:
+            cursor = db.execute("""
+                UPDATE replica_job SET status='pending',next_attempt=0,updated_at=?,
+                    last_error='Recovered stale in-progress job'
+                WHERE status='running' AND updated_at < ?
+            """, (int(time.time()), cutoff))
+            return cursor.rowcount
+
+    async def run_pending(self, limit: int = 10) -> list[dict[str, Any]]:
+        """Run due durable jobs; failed jobs receive bounded exponential backoff."""
+        limit = max(1, min(int(limit), 100))
+        self.recover_stale_jobs()
+        now = int(time.time())
+        with self.vault._connect() as db:
+            jobs = db.execute("""
+                SELECT j.snapshot_id,j.peer_fingerprint,j.attempts,p.host,p.port
+                FROM replica_job j
+                JOIN replica_peer p ON p.fingerprint=j.peer_fingerprint
+                WHERE p.enabled=1 AND j.status IN ('pending','failed')
+                  AND j.next_attempt <= ?
+                ORDER BY j.next_attempt,j.updated_at
+                LIMIT ?
+            """, (now, limit)).fetchall()
+        results: list[dict[str, Any]] = []
+        for snapshot_id, fingerprint, attempts, host, port in jobs:
+            with self.vault._connect() as db:
+                db.execute("""
+                    UPDATE replica_job SET status='running',attempts=attempts+1,
+                        updated_at=?,last_error=NULL
+                    WHERE snapshot_id=? AND peer_fingerprint=?
+                """, (int(time.time()), snapshot_id, fingerprint))
+            peer = PeerAddress(host, port, fingerprint)
+            try:
+                result = await self.replicate(snapshot_id, peer)
+                with self.vault._connect() as db:
+                    db.execute("""
+                        UPDATE replica_job SET status='complete',updated_at=?,
+                            next_attempt=0,last_error=NULL
+                        WHERE snapshot_id=? AND peer_fingerprint=?
+                    """, (int(time.time()), snapshot_id, fingerprint))
+                results.append(result)
+            except Exception as exc:
+                next_attempt = int(time.time()) + min(3600, 30 * (2 ** min(attempts, 7)))
+                with self.vault._connect() as db:
+                    db.execute("""
+                        UPDATE replica_job SET status='failed',updated_at=?,
+                            next_attempt=?,last_error=?
+                        WHERE snapshot_id=? AND peer_fingerprint=?
+                    """, (int(time.time()), next_attempt, str(exc)[:500],
+                          snapshot_id, fingerprint))
+                results.append({"snapshot_id": snapshot_id, "peer": fingerprint,
+                                "accepted": False, "retry_at": next_attempt,
+                                "error": str(exc)[:300]})
+        return results
 
     async def replicate_to_registered(self, snapshot_id: str) -> list[dict[str, Any]]:
         results = []
