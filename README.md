@@ -1,4 +1,4 @@
-# ORBITA Mesh Core — 0.1.3
+# ORBITA Mesh Core — 0.1.4
 
 A small, runnable proof-of-function for a serverless-by-design peer-to-peer core.
 It is **not** a finished cross-platform product and has not undergone a security audit.
@@ -16,6 +16,7 @@ It is **not** a finished cross-platform product and has not undergone a security
 - Idempotent message IDs; conflicting reuse is rejected.
 - Local message history with limit and peer filtering.
 - Signed IPv4 multicast LAN discovery.
+- Verified discovered peers are persisted locally; `orbita peers` lists them and `orbita send-to <FINGERPRINT> --text ...` sends using the last discovered address.
 
 ## Requirements
 
@@ -67,6 +68,8 @@ LAN discovery:
 
 ```bash
 orbita discover --timeout 8
+orbita peers
+orbita send-to <FULL_PEER_FINGERPRINT> --text "Hello"
 ```
 
 A running listener periodically emits signed IPv4 multicast beacons. Discovery only works on a compatible local network.
