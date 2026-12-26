@@ -93,6 +93,8 @@ def _verify_signed_hello(encoded: bytes, expected_role: str | None = None) -> di
             raise ProtocolError("Malformed handshake envelope")
         required = {"protocol", "role", "fingerprint", "identity_key",
                     "ephemeral_key", "nonce", "created_at"}
+        if body.get("role") == "responder":
+            required.add("initiator_hash")
         if set(body) != required or body["protocol"] != HANDSHAKE_PROTOCOL:
             raise ProtocolError("Unsupported handshake protocol")
         if expected_role is not None and body["role"] != expected_role:
@@ -123,7 +125,8 @@ def _verify_signed_hello(encoded: bytes, expected_role: str | None = None) -> di
 
 
 def _make_hello(identity: NodeIdentity, role: str,
-                ephemeral: X25519PrivateKey) -> tuple[dict[str, Any], bytes]:
+                ephemeral: X25519PrivateKey,
+                initiator_hash: str | None = None) -> tuple[dict[str, Any], bytes]:
     body = {
         "protocol": HANDSHAKE_PROTOCOL,
         "role": role,
@@ -133,6 +136,8 @@ def _make_hello(identity: NodeIdentity, role: str,
         "nonce": _b64(os.urandom(32)),
         "created_at": int(time.time()),
     }
+    if initiator_hash is not None:
+        body["initiator_hash"] = initiator_hash
     encoded = canonical_json(body)
     envelope = {"body": body, "signature": _b64(identity.sign(encoded))}
     return body, canonical_json(envelope)
@@ -218,7 +223,10 @@ class OrbitaNode:
             self._seen_handshakes = set(list(self._seen_handshakes)[-10000:])
 
         ephemeral = X25519PrivateKey.generate()
-        server_body, server_encoded = _make_hello(self.identity, "responder", ephemeral)
+        server_body, server_encoded = _make_hello(
+            self.identity, "responder", ephemeral,
+            hashlib.sha256(canonical_json(client_body)).hexdigest()
+        )
         await asyncio.wait_for(_write_frame(writer, server_encoded), timeout=10)
         return _derive_session(
             ephemeral, _unb64(client_body["ephemeral_key"]),
@@ -235,6 +243,9 @@ class OrbitaNode:
         server_body = _verify_signed_hello(server_encoded, "responder")
         if server_body["fingerprint"] != expected_fingerprint:
             raise ProtocolError("Handshake responder is not the expected peer")
+        expected_initiator_hash = hashlib.sha256(canonical_json(client_body)).hexdigest()
+        if server_body.get("initiator_hash") != expected_initiator_hash:
+            raise ProtocolError("Handshake transcript binding failed")
         return _derive_session(
             ephemeral, _unb64(server_body["ephemeral_key"]),
             client_body, server_body, initiator=True
