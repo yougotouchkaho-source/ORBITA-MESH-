@@ -92,6 +92,41 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0][3], "second")
 
+    def test_discovered_peer_persistence_and_update(self):
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        key = Ed25519PrivateKey.generate()
+        public_key = orbita.raw_public(key.public_key())
+        peer = {
+            "fingerprint": orbita.fingerprint(public_key),
+            "public_key": public_key,
+            "address": "192.0.2.10",
+            "tcp_port": 47831,
+            "node_name": "peer-one",
+            "timestamp": 1000.0,
+        }
+        orbita.save_discovered_peer(peer)
+        saved = orbita.get_peer(peer["fingerprint"])
+        self.assertIsNotNone(saved)
+        self.assertEqual(saved[1:4], ("192.0.2.10", 47831, "peer-one"))
+        peer["address"] = "192.0.2.11"
+        peer["timestamp"] = 1001.0
+        orbita.save_discovered_peer(peer)
+        self.assertEqual(orbita.get_peer(peer["fingerprint"])[1], "192.0.2.11")
+
+    def test_discovered_peer_rejects_fingerprint_mismatch(self):
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        key = Ed25519PrivateKey.generate()
+        peer = {
+            "fingerprint": "0" * 64,
+            "public_key": orbita.raw_public(key.public_key()),
+            "address": "192.0.2.10",
+            "tcp_port": 47831,
+            "node_name": "peer-one",
+            "timestamp": 1000.0,
+        }
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            orbita.save_discovered_peer(peer)
+
     def test_direct_encrypted_peer_message_round_trip(self):
         server_key = orbita.ensure_identity()
         server_fp = orbita.fingerprint(orbita.raw_public(server_key.public_key()))
