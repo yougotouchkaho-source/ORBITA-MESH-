@@ -7,7 +7,7 @@
 Python 3.10+:
 
     pip install -e .
-    python bunker.py
+    python bunker.py demo
 
 Откройте в браузере адрес, который появится в терминале (по умолчанию http://127.0.0.1:8000). Данные создаются в ./bunker-demo-data. Панель доступна только на loopback-интерфейсе по умолчанию.
 
