@@ -4,8 +4,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
 from orbita_sdk.identity import NodeIdentity
-from orbita_sdk.node import OrbitaNode, PeerAddress
+from orbita_sdk.node import OrbitaNode, PeerAddress, _Session
 from orbita_sdk.protocol import OrbitaMessage, ProtocolError
 
 
@@ -45,6 +47,27 @@ class SdkIdentityTests(unittest.TestCase):
                 OrbitaMessage.verify(json.dumps(envelope).encode(), {identity.fingerprint})
 
 
+class SdkSessionTests(unittest.TestCase):
+    def test_aead_round_trip_and_ciphertext_hides_plaintext(self):
+        forward = b"f" * 32
+        reverse = b"r" * 32
+        aad = b"handshake transcript"
+        sender = _Session(AESGCM(forward), AESGCM(reverse), aad)
+        receiver = _Session(AESGCM(reverse), AESGCM(forward), aad)
+        plaintext = b"private application event"
+        frame = sender.encrypt(plaintext)
+        self.assertNotIn(plaintext, frame)
+        self.assertEqual(receiver.decrypt(frame), plaintext)
+
+    def test_aead_rejects_modified_ciphertext(self):
+        key = b"k" * 32
+        session = _Session(AESGCM(key), AESGCM(key), b"transcript")
+        frame = bytearray(session.encrypt(b"authenticated payload"))
+        frame[-1] ^= 1
+        with self.assertRaises(ProtocolError):
+            session.decrypt(bytes(frame))
+
+
 class SdkTransportTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -61,7 +84,7 @@ class SdkTransportTests(unittest.IsolatedAsyncioTestCase):
         await self.right.close()
         self.tmp.cleanup()
 
-    async def test_direct_tcp_topic_delivery(self):
+    async def test_direct_tcp_encrypted_topic_delivery(self):
         received = asyncio.Event()
         result = {}
 
@@ -76,6 +99,13 @@ class SdkTransportTests(unittest.IsolatedAsyncioTestCase):
         await self.left.send(peer, "game.state", {"score": 9001})
         await asyncio.wait_for(received.wait(), timeout=2)
         self.assertEqual(result, {"topic": "game.state", "payload": {"score": 9001}})
+
+    async def test_receiver_rejects_untrusted_initiator(self):
+        self.right.trusted_peers.clear()
+        port = await self.right.start("127.0.0.1", 0)
+        peer = PeerAddress("127.0.0.1", port, self.right.fingerprint)
+        with self.assertRaises(ProtocolError):
+            await self.left.send(peer, "game.state", {"score": 1})
 
 
 if __name__ == "__main__":
