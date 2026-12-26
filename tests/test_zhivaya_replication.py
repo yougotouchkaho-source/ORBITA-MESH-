@@ -78,6 +78,12 @@ class ReplicationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status["peers"][0]["job_status"], "failed")
         self.assertGreater(status["peers"][0]["next_attempt"], 0)
 
+    async def test_transfer_identifier_path_traversal_is_rejected(self):
+        with self.assertRaises(Exception):
+            await self._message("../" * 10 + "..", "begin",
+                                snapshot_id="1" * 32, manifest_sha256="2" * 64,
+                                manifest_parts=1, manifest_bytes=1, chunk_count=0)
+
     async def test_corrupted_chunk_is_rejected(self):
         transfer_id = uuid.uuid4().hex
         raw = bytes(28)
