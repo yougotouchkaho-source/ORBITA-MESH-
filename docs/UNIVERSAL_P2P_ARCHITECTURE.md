@@ -27,12 +27,19 @@ point, or be supported by a platform adapter. App-store sandbox rules apply.
 
 - Identity: local Ed25519 key pair and SHA-256 fingerprint.
 - Trust: explicit fingerprint exchange in this prototype; no central CA.
+- Handshake: signed ephemeral X25519 public keys, fresh nonces, timestamp
+  checks, responder binding to the initiator transcript and HKDF-SHA256 key
+  derivation.
+- Transport encryption: separate directional AES-256-GCM keys for each side;
+  transcript hash is used as AEAD associated data.
 - Message envelope: canonical JSON, app ID, topic, timestamp, message ID,
   sender public key and Ed25519 signature.
-- Transport: length-prefixed TCP frames in the initial SDK.
-- Delivery: receiver validates size, freshness, trust and signature before
-  dispatching a topic handler; sender validates the receiver's signed
-  acknowledgment against the expected peer fingerprint and message ID.
+- Transport: length-prefixed TCP frames.
+- Delivery: receiver validates the authenticated peer, decrypts and verifies
+  the message before dispatching a topic handler; acknowledgments are returned
+  inside the encrypted session and bound to the message ID and receiver ID.
+- Replay controls: handshake nonces and message IDs are checked in process
+  memory; persistence across restarts is not implemented.
 - Future transports: IPv6 candidate exchange, ICE/STUN-style NAT traversal,
   QUIC, WebRTC data channels and opt-in peer relays.
 
@@ -40,7 +47,7 @@ point, or be supported by a platform adapter. App-store sandbox rules apply.
 
 Direct P2P cannot be guaranteed between every pair of devices. NAT, CGNAT,
 firewalls and mobile carrier policies can prevent inbound reachability. A
-serverless-first product can use globally routable IPv6 or direct hole punching
+serverless-first network can use globally routable IPv6 or direct hole punching
 where supported. If neither endpoint can be reached, an optional community
 relay or user-operated peer may be needed. That relay is not a mandatory
 central ORBITA service, but it is still an intermediary.
@@ -52,19 +59,18 @@ the underlying internet.
 ## Current implementation scope
 
 The 0.2 SDK provides persistent identities, signed message envelopes, explicit
-peer trust, a direct TCP node, topic subscriptions, signed delivery
-acknowledgments and a localhost HTTP bridge. Message contents are not encrypted
-by this initial SDK transport. It is an experimental developer preview. It
-does not yet implement NAT traversal, automatic global discovery, encrypted
-transport sessions, native mobile runtimes, browser transports, automatic app
-interception, file sync, CRDT replication or a security audit. Do not market
-those as completed.
+peer trust, an authenticated ephemeral key exchange, directional AES-256-GCM
+transport encryption, a direct TCP node, topic subscriptions, encrypted
+delivery acknowledgments and a localhost HTTP bridge. It is an experimental
+developer preview. It does not yet implement NAT traversal, automatic global
+discovery, native mobile runtimes, browser transports, automatic app
+interception, file sync, CRDT replication, persistent replay protection or a
+security audit. Do not market those as completed.
 
 ## Security work required before production
 
-- Add mutually authenticated ephemeral key agreement and AEAD-encrypted
-  transport sessions.
-- Add handshake transcript binding, key rotation and replay persistence.
-- Add quotas, backpressure, connection limits and resource accounting.
-- Define schema/version negotiation and canonical payload validation.
-- Add fuzzing, cross-platform tests, threat modeling and independent audit.
+- Persist replay protection and add connection quotas/backpressure.
+- Add schema/version negotiation and strict application payload schemas.
+- Add cross-platform interoperability and network-failure tests.
+- Add fuzzing, threat modeling, cryptographic protocol review and independent
+  security audit.
