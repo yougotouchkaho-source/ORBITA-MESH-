@@ -1,20 +1,19 @@
 # ORBITA — Universal P2P Connectivity Layer
 
-**Developer preview 0.2.0.** ORBITA is being rebuilt as an application-to-application peer-to-peer connectivity layer, not as a messenger.
+**Developer preview 0.2.0.** ORBITA is an application-to-application peer-to-peer connectivity layer, not a messenger or hosted backend.
 
-The repository contains two distinct pieces:
-- orbita.py: the earlier experimental LAN messaging CLI (0.1.4).
-- orbita_sdk/: the new universal P2P SDK foundation (0.2.0).
+The repository keeps the earlier experimental LAN CLI in orbita.py and the new SDK in orbita_sdk/.
 
-## What the 0.2 SDK provides
+## SDK capabilities implemented in this preview
 
-- Persistent local Ed25519 node identities and SHA-256 fingerprints.
+- Persistent local Ed25519 identities and SHA-256 fingerprints.
 - Signed, versioned message envelopes with application ID, topic, timestamp and message ID.
-- Explicit trust by exchanging peer fingerprints.
-- A direct TCP node with topic subscriptions and bounded frames.
-- Signed receiver acknowledgments bound to the message ID and expected peer identity.
-- A token-protected localhost HTTP bridge for legacy software that can call a local endpoint.
-- An example plus unit and direct TCP integration tests.
+- Explicit peer trust through out-of-band fingerprint exchange.
+- Signed ephemeral X25519 handshake, transcript binding and HKDF-SHA256 session key derivation.
+- Directional AES-256-GCM encryption and authentication for message and acknowledgment frames.
+- Direct TCP node with topic subscriptions, bounded frames and in-memory replay checks.
+- Token-protected localhost HTTP bridge for legacy software that explicitly calls a local endpoint.
+- Unit tests and a direct TCP integration test, including the encrypted session path.
 
 ## Install
 
@@ -25,7 +24,7 @@ Python 3.10+:
     # Linux/macOS: source .venv/bin/activate
     pip install -e .
 
-## Embed the SDK in an application
+## Embed the SDK
 
     import asyncio
     from pathlib import Path
@@ -37,14 +36,14 @@ Python 3.10+:
         node.subscribe("presence.update", lambda message: print(message.payload))
         port = await node.start(port=47831)
         print("ORBITA fingerprint:", node.fingerprint, "port:", port)
-        # Exchange fingerprints and connection addresses through a trusted channel.
+        # Exchange fingerprints and connection addresses over a trusted channel.
         # node.trust(remote_fingerprint)
         # await node.send(peer, "presence.update", {"online": True})
         await asyncio.Event().wait()
 
     asyncio.run(main())
 
-A minimal example is in examples/two_nodes.py.
+See examples/two_nodes.py for a minimal node example.
 
 ## Legacy application bridge
 
@@ -57,24 +56,25 @@ secret token and never expose the bridge on a public interface.
 
 - Website downloads: supported when the downloaded app embeds the SDK, calls
   the local bridge, or has a compatible adapter.
-- Windows/Linux/macOS: SDK integration is possible; native runtimes and
+- Windows/Linux/macOS: Python SDK integration is possible; native runtimes and
   packaging are future work.
 - Android/iOS: native SDK bindings are future work and remain subject to
   platform sandbox and background-network restrictions.
 - Browser apps: a browser transport (WebRTC/WebTransport) and browser SDK
   are future work; browser security and permission rules apply.
 - Games and existing software: integration requires an SDK, plugin, mod,
-  documented extension API, or compatible adapter. ORBITA cannot silently
-  make arbitrary closed-source apps network-compatible.
+  documented extension API, or compatible adapter. Arbitrary closed-source
+  apps cannot be made compatible transparently.
 
 ## Important limits — not production-ready
 
-The 0.2 transport is a signed-message TCP prototype. It does not yet
-provide encrypted transport sessions, internet-wide discovery, NAT traversal,
-automatic relay, IPv6 candidate exchange, mobile runtimes, browser transports,
-file sync, CRDT replication, or a security audit. Message contents are not
-encrypted by this SDK transport. Do not use it for sensitive production traffic
-or market unimplemented capabilities as completed.
+The current encrypted transport is a direct TCP prototype. It does not yet
+provide NAT traversal, internet-wide discovery, automatic relay, IPv6 candidate
+exchange, native mobile runtimes, browser transports, file sync, CRDT
+replication, persistent replay protection, resource quotas, or an independent
+security audit. The handshake uses ephemeral X25519 keys authenticated by
+trusted Ed25519 identities; this implementation is experimental and has not
+been independently reviewed. Do not use it for sensitive production workloads.
 
 Direct P2P cannot be guaranteed through every NAT, CGNAT or firewall. A
 serverless-first network can use globally reachable IPv6 or direct hole punching
