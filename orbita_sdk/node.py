@@ -1,14 +1,19 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
 import json
 import struct
 import time
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
 
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
 from .identity import NodeIdentity
-from .protocol import MAX_MESSAGE_BYTES, OrbitaMessage, ProtocolError
+from .protocol import MAX_MESSAGE_BYTES, OrbitaMessage, ProtocolError, canonical_json
 
 MAX_FRAME = MAX_MESSAGE_BYTES
 Handler = Callable[[OrbitaMessage], Any | Awaitable[Any]]
@@ -39,8 +44,8 @@ async def _write_frame(writer: asyncio.StreamWriter, payload: bytes) -> None:
 class OrbitaNode:
     """Application-facing direct TCP P2P node.
 
-    This first SDK transport requires reachable peer addresses. NAT traversal,
-    IPv6 candidate exchange and optional community relays are future transports.
+    This prototype requires reachable peer addresses. Messages and acknowledgments
+    are signed, but transport confidentiality and NAT traversal are not implemented.
     """
 
     def __init__(self, identity: NodeIdentity, app_id: str,
@@ -73,7 +78,9 @@ class OrbitaNode:
         if self._server is not None:
             raise RuntimeError("Node is already running")
         self._closed = False
-        self._server = await asyncio.start_server(self._accept, host, port, limit=MAX_FRAME + 4)
+        self._server = await asyncio.start_server(
+            self._accept, host, port, limit=MAX_FRAME + 4
+        )
         return int(self._server.sockets[0].getsockname()[1])
 
     async def close(self) -> None:
@@ -82,6 +89,49 @@ class OrbitaNode:
             self._server.close()
             await self._server.wait_closed()
             self._server = None
+
+    def _make_ack(self, message_id: str) -> bytes:
+        body = {
+            "protocol": "orbita-ack/0.2",
+            "accepted": True,
+            "message_id": message_id,
+            "receiver": self.fingerprint,
+            "receiver_key": base64.b64encode(self.identity.public_key).decode("ascii"),
+            "created_at": int(time.time()),
+        }
+        return canonical_json({
+            "body": body,
+            "signature": base64.b64encode(
+                self.identity.sign(canonical_json(body))
+            ).decode("ascii"),
+        })
+
+    @staticmethod
+    def _verify_ack(encoded: bytes, expected_fingerprint: str,
+                    expected_message_id: str) -> None:
+        try:
+            envelope = json.loads(encoded.decode("utf-8"))
+            body = envelope["body"]
+            if set(envelope) != {"body", "signature"} or not isinstance(body, dict):
+                raise ProtocolError("Malformed acknowledgment")
+            if body.get("protocol") != "orbita-ack/0.2" or body.get("accepted") is not True:
+                raise ProtocolError("Peer did not accept the message")
+            if body.get("message_id") != expected_message_id:
+                raise ProtocolError("Acknowledgment message ID mismatch")
+            public_key = base64.b64decode(body["receiver_key"], validate=True)
+            actual_fingerprint = hashlib.sha256(public_key).hexdigest()
+            if actual_fingerprint != expected_fingerprint or body.get("receiver") != expected_fingerprint:
+                raise ProtocolError("Acknowledgment came from an unexpected peer")
+            signature = base64.b64decode(envelope["signature"], validate=True)
+            Ed25519PublicKey.from_public_bytes(public_key).verify(
+                signature, canonical_json(body)
+            )
+        except InvalidSignature as exc:
+            raise ProtocolError("Peer acknowledgment signature is invalid") from exc
+        except ProtocolError:
+            raise
+        except Exception as exc:
+            raise ProtocolError("Malformed peer acknowledgment") from exc
 
     async def _accept(self, reader: asyncio.StreamReader,
                       writer: asyncio.StreamWriter) -> None:
@@ -100,7 +150,7 @@ class OrbitaNode:
                 result = handler(message)
                 if asyncio.iscoroutine(result):
                     await result
-            await _write_frame(writer, b'{"accepted":true}')
+            await _write_frame(writer, self._make_ack(message.message_id))
         except Exception as exc:
             try:
                 await _write_frame(writer, json.dumps(
@@ -121,15 +171,14 @@ class OrbitaNode:
             raise RuntimeError("Node is closed")
         if peer.fingerprint not in self.trusted_peers:
             raise PermissionError("Peer fingerprint is not trusted")
-        _, encoded = OrbitaMessage.create(self.identity, self.app_id, topic, payload)
+        message, encoded = OrbitaMessage.create(self.identity, self.app_id, topic, payload)
         reader, writer = await asyncio.wait_for(
             asyncio.open_connection(peer.host, peer.port), timeout=timeout
         )
         try:
             await asyncio.wait_for(_write_frame(writer, encoded), timeout=timeout)
-            response = json.loads(await asyncio.wait_for(_read_frame(reader), timeout=timeout))
-            if response.get("accepted") is not True:
-                raise ProtocolError(response.get("error", "Peer rejected message"))
+            response = await asyncio.wait_for(_read_frame(reader), timeout=timeout)
+            self._verify_ack(response, peer.fingerprint, message.message_id)
         finally:
             writer.close()
             await writer.wait_closed()
