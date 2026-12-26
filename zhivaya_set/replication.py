@@ -286,7 +286,8 @@ class ReplicationManager:
         if not isinstance(payload, dict) or payload.get("version") != 1:
             raise ReplicationError("Unsupported replication message")
         transfer_id = payload.get("transfer_id")
-        if not isinstance(transfer_id, str) or len(transfer_id) != 32:
+        if (not isinstance(transfer_id, str) or len(transfer_id) != 32
+                or any(ch not in "0123456789abcdef" for ch in transfer_id)):
             raise ReplicationError("Invalid transfer identifier")
         action = payload.get("action")
         transfer = self.staging_root / transfer_id
@@ -298,12 +299,21 @@ class ReplicationManager:
             manifest_bytes = payload.get("manifest_bytes")
             chunks = payload.get("chunk_count")
             if (not isinstance(snapshot_id, str) or len(snapshot_id) != 32
+                    or any(ch not in "0123456789abcdef" for ch in snapshot_id)
                     or not isinstance(digest, str) or len(digest) != 64
+                    or any(ch not in "0123456789abcdef" for ch in digest)
                     or not isinstance(parts, int) or not 1 <= parts <= 128
                     or not isinstance(manifest_bytes, int)
                     or not 1 <= manifest_bytes <= MAX_MANIFEST_BYTES
                     or not isinstance(chunks, int) or not 0 <= chunks <= MAX_CHUNKS_PER_SNAPSHOT):
                 raise ReplicationError("Invalid transfer declaration")
+            now = int(time.time())
+            for stale in self.staging_root.iterdir():
+                if stale.is_dir() and now - int(stale.stat().st_mtime) > 86400:
+                    shutil.rmtree(stale, ignore_errors=True)
+            active = [item for item in self.staging_root.iterdir() if item.is_dir()]
+            if len(active) >= 16:
+                raise ReplicationError("Too many concurrent replica transfers")
             if transfer.exists():
                 raise ReplicationError("Transfer identifier already exists")
             transfer.mkdir(mode=0o700)
