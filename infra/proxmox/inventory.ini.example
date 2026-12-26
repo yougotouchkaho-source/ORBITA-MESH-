@@ -1,0 +1,16 @@
+# Example only. Replace addresses and names after the physical network is designed.
+# Keep management addresses on a dedicated management VLAN.
+[pve_nodes]
+pve-01 ansible_host=192.0.2.11
+pve-02 ansible_host=192.0.2.12
+pve-03 ansible_host=192.0.2.13
+
+[pbs]
+pbs-01 ansible_host=192.0.2.21
+
+[ups_monitors]
+ups-01 ansible_host=192.0.2.31
+
+[all:vars]
+ansible_user=root
+ansible_python_interpreter=/usr/bin/python3
