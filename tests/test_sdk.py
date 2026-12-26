@@ -9,6 +9,9 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from orbita_sdk.identity import NodeIdentity
 from orbita_sdk.node import OrbitaNode, PeerAddress, _Session
 from orbita_sdk.protocol import OrbitaMessage, ProtocolError
+from orbita_sdk.discovery import (
+    DiscoveredPeer, PeerBook, create_announcement, verify_announcement,
+)
 
 
 class SdkIdentityTests(unittest.TestCase):
@@ -49,9 +52,7 @@ class SdkIdentityTests(unittest.TestCase):
 
 class SdkSessionTests(unittest.TestCase):
     def test_aead_round_trip_and_ciphertext_hides_plaintext(self):
-        forward = b"f" * 32
-        reverse = b"r" * 32
-        aad = b"handshake transcript"
+        forward, reverse, aad = b"f" * 32, b"r" * 32, b"handshake transcript"
         sender = _Session(AESGCM(forward), AESGCM(reverse), aad)
         receiver = _Session(AESGCM(reverse), AESGCM(forward), aad)
         plaintext = b"private application event"
@@ -66,6 +67,47 @@ class SdkSessionTests(unittest.TestCase):
         frame[-1] ^= 1
         with self.assertRaises(ProtocolError):
             session.decrypt(bytes(frame))
+
+
+class SdkDiscoveryTests(unittest.TestCase):
+    def test_signed_announcement_verifies_and_uses_packet_source_address(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            identity = NodeIdentity.load_or_create(Path(tmp) / "node.key")
+            packet = create_announcement(identity, "com.example.game", 48123)
+            peer, nonce = verify_announcement(packet, "192.0.2.10")
+            self.assertEqual(peer.fingerprint, identity.fingerprint)
+            self.assertEqual(peer.host, "192.0.2.10")
+            self.assertEqual(peer.port, 48123)
+            self.assertTrue(nonce)
+
+    def test_tampered_announcement_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            identity = NodeIdentity.load_or_create(Path(tmp) / "node.key")
+            packet = create_announcement(identity, "com.example.game", 48123)
+            envelope = json.loads(packet)
+            envelope["body"]["port"] = 48124
+            with self.assertRaises(ProtocolError):
+                verify_announcement(json.dumps(envelope).encode(), "192.0.2.10")
+
+    def test_stale_announcement_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            identity = NodeIdentity.load_or_create(Path(tmp) / "node.key")
+            packet = create_announcement(identity, "com.example.game", 48123)
+            with self.assertRaises(ProtocolError):
+                verify_announcement(packet, "192.0.2.10", now=10**10)
+
+    def test_peer_book_persists_and_deduplicates_nonce(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            identity = NodeIdentity.load_or_create(Path(tmp) / "node.key")
+            packet = create_announcement(identity, "com.example.game", 48123)
+            peer, nonce = verify_announcement(packet, "192.0.2.10")
+            book = PeerBook(Path(tmp) / "peers.sqlite3")
+            self.assertTrue(book.upsert(peer, nonce))
+            self.assertFalse(book.upsert(peer, nonce))
+            stored = book.get(identity.fingerprint)
+            self.assertEqual(stored, peer)
+            self.assertEqual(book.list()[0], peer)
+            book.close()
 
 
 class SdkTransportTests(unittest.IsolatedAsyncioTestCase):
