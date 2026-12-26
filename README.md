@@ -2,18 +2,19 @@
 
 **Developer preview 0.2.0.** ORBITA is being rebuilt as an application-to-application peer-to-peer connectivity layer, not as a messenger.
 
-The repository now contains two distinct pieces:
+The repository contains two distinct pieces:
 - orbita.py: the earlier experimental LAN messaging CLI (0.1.4).
 - orbita_sdk/: the new universal P2P SDK foundation (0.2.0).
 
 ## What the 0.2 SDK provides
 
 - Persistent local Ed25519 node identities and SHA-256 fingerprints.
-- A signed, versioned message envelope with application ID, topic, timestamp and message ID.
+- Signed, versioned message envelopes with application ID, topic, timestamp and message ID.
 - Explicit trust by exchanging peer fingerprints.
 - A direct TCP node with topic subscriptions and bounded frames.
+- Signed receiver acknowledgments bound to the message ID and expected peer identity.
 - A token-protected localhost HTTP bridge for legacy software that can call a local endpoint.
-- An example and tests for identity persistence, signature verification, trust rejection and tamper detection.
+- An example plus unit and direct TCP integration tests.
 
 ## Install
 
@@ -43,7 +44,7 @@ Python 3.10+:
 
     asyncio.run(main())
 
-A complete minimal example is in examples/two_nodes.py.
+A minimal example is in examples/two_nodes.py.
 
 ## Legacy application bridge
 
@@ -69,10 +70,11 @@ secret token and never expose the bridge on a public interface.
 ## Important limits — not production-ready
 
 The 0.2 transport is a signed-message TCP prototype. It does not yet
-provide encrypted transport sessions, authenticated receiver acknowledgements,
-internet-wide discovery, NAT traversal, automatic relay, IPv6 candidate
-exchange, mobile runtimes, browser transports, file sync, CRDT replication,
-or a security audit. Do not market these capabilities as implemented.
+provide encrypted transport sessions, internet-wide discovery, NAT traversal,
+automatic relay, IPv6 candidate exchange, mobile runtimes, browser transports,
+file sync, CRDT replication, or a security audit. Message contents are not
+encrypted by this SDK transport. Do not use it for sensitive production traffic
+or market unimplemented capabilities as completed.
 
 Direct P2P cannot be guaranteed through every NAT, CGNAT or firewall. A
 serverless-first network can use globally reachable IPv6 or direct hole punching
