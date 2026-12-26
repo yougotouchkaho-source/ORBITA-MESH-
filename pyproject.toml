@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "orbita-mesh-core"
+version = "0.1.3"
+description = "Experimental serverless peer-to-peer encrypted messaging core"
+requires-python = ">=3.10"
+dependencies = ["cryptography>=42.0"]
+
+[project.scripts]
+orbita = "orbita:main"
+
+[tool.setuptools]
+py-modules = ["orbita"]
