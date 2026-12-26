@@ -280,11 +280,15 @@ class ReplicationManager:
                 relative = self.vault._safe_relative(item.get("path", ""))
                 size = item.get("size")
                 chunks = item.get("chunks")
-                if not isinstance(size, int) or size < 0 or not isinstance(chunks, list):
+                if (not isinstance(size, int) or size < 0 or not isinstance(chunks, list)
+                        or not isinstance(item.get("mtime_ns"), int)):
                     raise ReplicationError("Invalid file metadata")
+                if len(chunks) > (size // (1024 * 1024) + 1):
+                    raise ReplicationError("File has an impossible chunk count")
                 total_bytes += size
                 for chunk_id in chunks:
-                    if not isinstance(chunk_id, str) or len(chunk_id) != 64:
+                    if (not isinstance(chunk_id, str) or len(chunk_id) != 64
+                            or any(ch not in "0123456789abcdef" for ch in chunk_id)):
                         raise ReplicationError("Invalid chunk reference")
                     references[chunk_id] = 1
             if len(references) != metadata["chunk_count"]:
@@ -332,12 +336,12 @@ class ReplicationManager:
                                (snapshot_id, created_at, label, plain_hash, len(files), total_bytes))
                     for item in files:
                         for ordinal, chunk_id in enumerate(item["chunks"]):
-                            raw_chunk = self.vault._read_chunk(chunk_id)
+                            plain_chunk = self.vault._read_chunk(chunk_id)
                             db.execute("INSERT OR IGNORE INTO chunks VALUES(?,?,?)",
-                                       (chunk_id, len(raw_chunk), int(time.time())))
+                                       (chunk_id, len(plain_chunk), int(time.time())))
                             db.execute("INSERT INTO snapshot_chunk VALUES(?,?,?,?,?)",
                                        (snapshot_id, item["path"], ordinal, chunk_id,
-                                        min(1024 * 1024, len(raw_chunk))))
+                                        len(plain_chunk)))
             except Exception:
                 snapshot_path.unlink(missing_ok=True)
                 raise
