@@ -8,7 +8,7 @@
 
 ```bash
 pip install -e .
-python bunker.py
+python bunker.py demo
 ```
 
 По умолчанию панель открывается на http://127.0.0.1:8000. Тестовые данные сохраняются в ./bunker-demo-data. Для другого порта:
