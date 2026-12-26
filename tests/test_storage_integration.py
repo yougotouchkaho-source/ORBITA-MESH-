@@ -4,6 +4,8 @@ from zhivaya_set.storage import KopiaBackend, KopiaConfig, StorageError, _redact
 
 class KopiaTests(unittest.TestCase):
     def setUp(self):
+        self.which=patch("zhivaya_set.storage.shutil.which",return_value="/usr/bin/kopia")
+        self.which.start(); self.addCleanup(self.which.stop)
         self.calls=[]
         def runner(command, **kwargs):
             self.calls.append((command, kwargs))
