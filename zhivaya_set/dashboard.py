@@ -10,6 +10,9 @@ from urllib.parse import urlparse
 
 from .vault import Vault, VaultError
 from .operations import LocalOperations, OperationsError
+from .health import inspect_health
+from .runbook import build_continuity_runbook
+from .diagnostics import build_diagnostic_bundle
 
 VERSION = "0.2.0"
 LOCK = threading.RLock()
@@ -277,6 +280,14 @@ def run_demo(data_dir: str | Path = "./bunker-demo-data", port: int = 8000) -> N
                 self.send(200, PAGE.encode("utf-8"), "text/html; charset=utf-8")
             elif path == "/api/state":
                 self.json(200, app.state())
+            elif path == "/api/health":
+                health = inspect_health(app)
+                runbook = build_continuity_runbook(health, app.internet_available, app.incident_active)
+                self.json(200, {"health": health, "continuity": runbook})
+            elif path == "/api/diagnostics":
+                health = inspect_health(app)
+                runbook = build_continuity_runbook(health, app.internet_available, app.incident_active)
+                self.json(200, build_diagnostic_bundle(health, runbook, app.state()))
             elif path == "/health":
                 self.json(200, {"ok": True, "mode": "LOCAL_DEMO", "version": VERSION})
             else:
