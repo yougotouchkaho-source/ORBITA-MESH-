@@ -6,7 +6,7 @@ import uuid
 from pathlib import Path
 from types import SimpleNamespace
 
-from orbita_sdk import NodeIdentity, OrbitaNode
+from orbita_sdk import NodeIdentity, OrbitaNode, PeerAddress
 from zhivaya_set import Vault
 from zhivaya_set.replication import ReplicationManager, TOPIC
 
@@ -62,6 +62,21 @@ class ReplicationTests(unittest.IsolatedAsyncioTestCase):
         self.target_vault.restore(self.snapshot.snapshot_id, restored)
         self.assertEqual((restored / "report.txt").read_text(encoding="utf-8"),
                          "confidential report")
+
+    async def test_durable_queue_records_offline_peer_and_retry(self):
+        fingerprint = "b" * 64
+        self.node.trust(fingerprint)
+        peer = PeerAddress("127.0.0.1", 1, fingerprint)
+        self.manager.register_peer(peer)
+        initial = self.manager.enqueue_snapshot(self.snapshot.snapshot_id)
+        self.assertFalse(initial["protected"])
+        self.assertEqual(initial["confirmed_total_copies"], 1)
+        results = await self.manager.run_pending(limit=1)
+        self.assertEqual(len(results), 1)
+        self.assertFalse(results[0]["accepted"])
+        status = self.manager.replication_status(self.snapshot.snapshot_id)
+        self.assertEqual(status["peers"][0]["job_status"], "failed")
+        self.assertGreater(status["peers"][0]["next_attempt"], 0)
 
     async def test_corrupted_chunk_is_rejected(self):
         transfer_id = uuid.uuid4().hex
