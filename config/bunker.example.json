@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "sources": [
+    {"id": "company-data", "path": "/srv/company-data"}
+  ],
+  "targets": [
+    {"id": "primary-s3", "role": "primary", "backend": "kopia-s3", "failure_domain": "dc-a"},
+    {"id": "offline-recovery", "role": "independent", "backend": "kopia-local", "failure_domain": "offline-site-b"}
+  ],
+  "jobs": [
+    {"id": "company-nightly", "source": "company-data", "targets": ["primary-s3", "offline-recovery"], "schedule": "daily 02:00 UTC"}
+  ],
+  "retention": {"keep_daily": 14, "keep_weekly": 8, "keep_monthly": 12}
+}
