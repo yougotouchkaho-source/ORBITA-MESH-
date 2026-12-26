@@ -43,6 +43,17 @@ class LocalOperationsTests(unittest.TestCase):
         with self.assertRaises(OperationsError):
             self.ops.adjust_stock("MAT-STEEL", -100000, "Недопустимое списание")
 
+    def test_stock_rejects_non_finite_quantities(self):
+        for value in (float("nan"), float("inf"), float("-inf")):
+            with self.assertRaises(OperationsError):
+                self.ops.adjust_stock("MAT-STEEL", value, "Проверка ввода")
+
+    def test_production_rejects_fractional_and_boolean_units(self):
+        order = self.ops.dashboard()["work_orders"][0]
+        for value in (1.9, True, float("nan"), float("inf")):
+            with self.assertRaises(OperationsError):
+                self.ops.advance_work_order(order["id"], value)
+
 
 if __name__ == "__main__":
     unittest.main()

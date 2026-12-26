@@ -1,13 +1,24 @@
 from __future__ import annotations
 
+import math
 import sqlite3
+import threading
 import time
 import uuid
+from functools import wraps
 from pathlib import Path
 
 
 class OperationsError(ValueError):
     pass
+
+
+def _serialized(method):
+    @wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+    return wrapper
 
 
 class LocalOperations:
@@ -20,6 +31,7 @@ class LocalOperations:
     def __init__(self, database: str | Path):
         self.database = Path(database)
         self.database.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
         self._initialize()
 
     def _connect(self) -> sqlite3.Connection:
@@ -111,6 +123,7 @@ class LocalOperations:
             (uuid.uuid4().hex, entity_type, entity_id, action, details[:500], int(time.time())),
         )
 
+    @_serialized
     def backup_to(self, destination: str | Path) -> Path:
         """Create a transactionally consistent SQLite backup at destination."""
         target_path = Path(destination).expanduser().resolve()
@@ -125,6 +138,7 @@ class LocalOperations:
             source.close()
         return target_path
 
+    @_serialized
     def dashboard(self) -> dict:
         with self._connect() as db:
             orders = [dict(row) for row in db.execute(
@@ -141,13 +155,16 @@ class LocalOperations:
             )]
         return {"work_orders": orders, "tasks": tasks, "stock": stock, "audit": audit}
 
+    @_serialized
     def create_task(self, title: str, owner: str, priority: str = "normal") -> dict:
+        if not isinstance(title, str) or not isinstance(owner, str):
+            raise OperationsError("Название задачи и исполнитель должны быть текстом")
         title, owner = title.strip(), owner.strip()
         if not title or len(title) > 160:
             raise OperationsError("Название задачи должно содержать от 1 до 160 символов")
         if not owner or len(owner) > 80:
             raise OperationsError("Укажите исполнителя (до 80 символов)")
-        if priority not in {"low", "normal", "high", "critical"}:
+        if not isinstance(priority, str) or priority not in {"low", "normal", "high", "critical"}:
             raise OperationsError("Недопустимый приоритет")
         task_id, now = uuid.uuid4().hex, int(time.time())
         with self._connect() as db:
@@ -157,8 +174,9 @@ class LocalOperations:
             self._audit(db, "task", task_id, "created", title)
         return {"id": task_id, "title": title, "owner": owner, "priority": priority, "status": "open"}
 
+    @_serialized
     def set_task_status(self, task_id: str, status: str) -> dict:
-        if status not in {"open", "in_progress", "done"}:
+        if not isinstance(task_id, str) or not isinstance(status, str) or status not in {"open", "in_progress", "done"}:
             raise OperationsError("Недопустимый статус задачи")
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -170,10 +188,16 @@ class LocalOperations:
             self._audit(db, "task", task_id, "status_changed", status)
         return {"id": task_id, "title": row["title"], "status": status}
 
+    @_serialized
     def advance_work_order(self, order_id: str, units: int = 1) -> dict:
+        if isinstance(units, bool):
+            raise OperationsError("Количество выпущенных единиц должно быть целым числом")
         try:
-            units = int(units)
-        except (TypeError, ValueError):
+            numeric_units = float(units)
+            if not math.isfinite(numeric_units) or not numeric_units.is_integer():
+                raise ValueError
+            units = int(numeric_units)
+        except (TypeError, ValueError, OverflowError):
             raise OperationsError("Количество выпущенных единиц должно быть целым числом")
         if units < 1 or units > 10000:
             raise OperationsError("За один шаг можно выпустить от 1 до 10 000 единиц")
@@ -198,14 +222,21 @@ class LocalOperations:
         return {"id": order_id, "code": row["code"], "completed_units": completed,
                 "planned_units": int(row["planned_units"]), "status": status}
 
+    @_serialized
     def adjust_stock(self, sku: str, delta: float, reason: str) -> dict:
+        if not isinstance(sku, str) or not isinstance(reason, str):
+            raise OperationsError("Код товара и причина должны быть текстом")
         sku, reason = sku.strip(), reason.strip()
         if not sku or len(reason) < 3 or len(reason) > 160:
             raise OperationsError("Укажите код товара и причину изменения (3–160 символов)")
+        if isinstance(delta, bool):
+            raise OperationsError("Количество должно быть конечным числом")
         try:
             delta = float(delta)
-        except (TypeError, ValueError):
-            raise OperationsError("Количество должно быть числом")
+        except (TypeError, ValueError, OverflowError):
+            raise OperationsError("Количество должно быть конечным числом")
+        if not math.isfinite(delta):
+            raise OperationsError("Количество должно быть конечным числом")
         if delta == 0 or abs(delta) > 1_000_000:
             raise OperationsError("Изменение количества должно быть ненулевым и не больше 1 000 000")
         movement_id, now = uuid.uuid4().hex, int(time.time())

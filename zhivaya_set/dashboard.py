@@ -2,7 +2,11 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import tempfile
+import sqlite3
 import threading
+import uuid
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -14,7 +18,7 @@ from .health import inspect_health
 from .runbook import build_continuity_runbook
 from .diagnostics import build_diagnostic_bundle
 
-VERSION = "0.2.0"
+VERSION = "0.7.0"
 LOCK = threading.RLock()
 
 
@@ -127,37 +131,54 @@ class BunkerDemo:
                 raise VaultError("Нет снимков для восстановления")
             chosen = snapshots[0]
             self.vault.verify_snapshot(chosen["id"])
-            staging = self.root / "restore_staging"
-            if staging.exists():
-                for path in sorted(staging.rglob("*"), reverse=True):
-                    if path.is_file() or path.is_symlink():
-                        path.unlink(missing_ok=True)
-                    elif path.is_dir():
-                        path.rmdir()
-            staging.mkdir(parents=True, exist_ok=True)
-            self.vault.restore(chosen["id"], staging)
-            for path in sorted(self.workspace.rglob("*"), reverse=True):
-                if path.is_file() or path.is_symlink():
-                    path.unlink(missing_ok=True)
-                elif path.is_dir():
-                    path.rmdir()
-            for source in staging.rglob("*"):
-                target = self.workspace / source.relative_to(staging)
-                if source.is_dir():
-                    target.mkdir(parents=True, exist_ok=True)
-                elif source.is_file():
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_bytes(source.read_bytes())
-            # Restore the operational database from the same verified snapshot.
-            saved_db = self.workspace / "Система" / "operations.sqlite3"
-            if saved_db.is_file():
-                replacement = self.root / "operations.sqlite3.restore"
-                replacement.write_bytes(saved_db.read_bytes())
-                os.replace(replacement, self.root / "operations.sqlite3")
+            staging = Path(tempfile.mkdtemp(prefix=".restore-staging-", dir=self.root))
+            backup = self.root / (".workspace-previous-" + uuid.uuid4().hex)
+            replacement_db = self.root / (".operations-restore-" + uuid.uuid4().hex)
+            old_db = self.root / (".operations-previous-" + uuid.uuid4().hex)
+            moved_workspace = swapped_workspace = moved_db = swapped_db = False
+            try:
+                self.vault.restore(chosen["id"], staging)
+                saved_db = staging / "Система" / "operations.sqlite3"
+                if not saved_db.is_file():
+                    raise VaultError("В снимке отсутствует база бизнес-операций")
+                with sqlite3.connect(f"file:{saved_db}?mode=ro", uri=True) as check_db:
+                    check = check_db.execute("PRAGMA quick_check").fetchone()
+                if not check or check[0] != "ok":
+                    raise VaultError("Восстановленная база SQLite не прошла проверку")
+                with self.operations._connect() as live_db:
+                    live_db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                shutil.copy2(saved_db, replacement_db)
+                with sqlite3.connect(f"file:{replacement_db}?mode=ro", uri=True) as check_db:
+                    check = check_db.execute("PRAGMA quick_check").fetchone()
+                if not check or check[0] != "ok":
+                    raise VaultError("Подготовленная база SQLite повреждена")
+                os.replace(self.workspace, backup)
+                moved_workspace = True
+                os.replace(staging, self.workspace)
+                swapped_workspace = True
+                os.replace(self.root / "operations.sqlite3", old_db)
+                moved_db = True
+                os.replace(replacement_db, self.root / "operations.sqlite3")
+                swapped_db = True
                 self.operations = LocalOperations(self.root / "operations.sqlite3")
+                shutil.rmtree(backup, ignore_errors=True)
+                old_db.unlink(missing_ok=True)
+            except Exception:
+                if swapped_db:
+                    (self.root / "operations.sqlite3").unlink(missing_ok=True)
+                if moved_db and old_db.exists():
+                    os.replace(old_db, self.root / "operations.sqlite3")
+                if swapped_workspace:
+                    shutil.rmtree(self.workspace, ignore_errors=True)
+                if moved_workspace and backup.exists():
+                    os.replace(backup, self.workspace)
+                raise
+            finally:
+                shutil.rmtree(staging, ignore_errors=True)
+                replacement_db.unlink(missing_ok=True)
             self.incident_active = False
             self.log("recovery", "Демо восстановлено из проверенного снимка " + chosen["id"][:12], "ok")
-            return {"message": "Тестовая папка восстановлена из проверенного зашифрованного снимка.",
+            return {"message": "Рабочая папка и база операций заменены проверенным снимком.",
                     "snapshot_id": chosen["id"]}
 
     def verify_latest(self) -> dict:
@@ -193,7 +214,7 @@ button:hover{background:#24435e}button.primary{background:#17664f;border-color:#
 @media(max-width:850px){.grid{grid-template-columns:repeat(2,1fr)}.layout{grid-template-columns:1fr}}
 @media(max-width:520px){main{padding:18px 13px}.top .pill{display:none}.hero{padding:19px}.hero h2{font-size:20px}.actions{grid-template-columns:1fr}.grid{gap:9px}.card{padding:13px}}
 </style></head><body><main>
-<header class="top"><div class="brand"><div class="mark">⬡</div><div><h1>ЦИФРОВОЙ БУНКЕР</h1><div class="sub">Автономность и устойчивость предприятия</div></div></div><div class="pill">DEVELOPER DEMO · v0.2</div></header>
+<header class="top"><div class="brand"><div class="mark">⬡</div><div><h1>ЦИФРОВОЙ БУНКЕР</h1><div class="sub">Автономность и устойчивость предприятия</div></div></div><div class="pill">DEVELOPER DEMO · v0.7</div></header>
 <section class="hero"><h2>Работа продолжается, даже когда внешняя сеть недоступна.</h2><p>Локальное зашифрованное ядро, контрольные точки данных и демонстрация сценариев сбоя. Панель показывает реальные операции локального хранилища и отдельно помеченные симуляции.</p></section>
 <section class="grid">
 <div class="card"><div class="k">Локальное ядро</div><div class="v"><span class="dot"></span>Активно</div><div class="hint">Панель и зашифрованное хранилище</div></div>

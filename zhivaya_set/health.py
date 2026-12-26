@@ -1,5 +1,5 @@
 from __future__ import annotations
-import os, shutil, sqlite3, tempfile, time
+import os, shutil, sqlite3, time
 from pathlib import Path
 from typing import Any
 
@@ -25,10 +25,11 @@ def inspect_health(app: Any, stale_after_hours: int=24) -> dict[str, Any]:
     checks.append({"name":"База бизнес-операций",**_sqlite_check(root/"operations.sqlite3")})
     checks.append({"name":"Каталог зашифрованного хранилища",**_sqlite_check(Path(app.vault.db_path))})
     try:
-        with tempfile.NamedTemporaryFile(prefix=".bunker-health-",dir=app.workspace,delete=True): pass
-        checks.append({"name":"Рабочая папка","status":"ok","detail":"Проверка записи пройдена"})
+        writable = os.access(app.workspace, os.W_OK)
+        checks.append({"name":"Рабочая папка","status":"ok" if writable else "warning",
+                       "detail":"По системным правам запись разрешена" if writable else "По системным правам запись не разрешена"})
     except OSError as exc:
-        checks.append({"name":"Рабочая папка","status":"error","detail":type(exc).__name__})
+        checks.append({"name":"Рабочая папка","status":"warning","detail":type(exc).__name__})
     usage=shutil.disk_usage(root)
     checks.append({"name":"Свободное место","status":"ok" if usage.free>=512*1024*1024 else "warning","detail":f"{usage.free//(1024*1024)} МБ свободно"})
     snaps=app.vault.list_snapshots(1); age=None

@@ -19,6 +19,8 @@ MANIFEST_PART_BYTES = 512 * 1024
 MAX_MANIFEST_BYTES = 64 * 1024 * 1024
 MAX_CHUNKS_PER_SNAPSHOT = 200_000
 MAX_FILES_PER_SNAPSHOT = 100_000
+MAX_SNAPSHOT_BYTES = 8 * 1024 * 1024 * 1024
+MAX_TRANSFER_STAGED_BYTES = MAX_SNAPSHOT_BYTES + MAX_MANIFEST_BYTES
 
 
 class ReplicationError(RuntimeError):
@@ -134,8 +136,7 @@ class ReplicationManager:
                 bytes_sent += len(part)
             for chunk_id in chunk_ids:
                 raw = (self.vault.blobs / chunk_id[:2] / chunk_id).read_bytes()
-                if hashlib.sha256(raw).hexdigest() != chunk_id:
-                    raise VaultError(f"Local chunk integrity failed: {chunk_id}")
+                self.vault._read_chunk(chunk_id)
                 await send("chunk", chunk_id=chunk_id,
                            data=base64.b64encode(raw).decode("ascii"))
                 bytes_sent += len(raw)
@@ -364,13 +365,16 @@ class ReplicationManager:
                 raise ReplicationError("Invalid chunk encoding") from exc
             if len(raw) < 28 or len(raw) > 1024 * 1024 + 28:
                 raise ReplicationError("Invalid encrypted chunk size")
-            if hashlib.sha256(raw).hexdigest() != chunk_id:
-                raise ReplicationError("Chunk hash mismatch")
-            # Authenticate and decrypt before accepting it into staging.
             try:
-                self.vault._cipher.decrypt(raw[:12], raw[12:], b"ZHIVAYA-SET-CHUNK-v1")
+                plain_chunk = self.vault._cipher.decrypt(raw[:12], raw[12:], b"ZHIVAYA-SET-CHUNK-v1")
             except Exception as exc:
                 raise ReplicationError("Chunk authentication failed") from exc
+            if (hashlib.sha256(raw).hexdigest() != chunk_id
+                    and hashlib.sha256(plain_chunk).hexdigest() != chunk_id):
+                raise ReplicationError("Chunk hash mismatch")
+            staged_bytes = sum(p.stat().st_size for p in transfer.rglob("*") if p.is_file())
+            if staged_bytes + len(raw) > MAX_TRANSFER_STAGED_BYTES:
+                raise ReplicationError("Transfer exceeds aggregate staging limit")
             target = transfer / "chunks" / chunk_id
             if target.exists():
                 raise ReplicationError("Duplicate chunk")
@@ -419,6 +423,8 @@ class ReplicationManager:
                 if len(chunks) > (size // (1024 * 1024) + 1) or (size > 0 and not chunks):
                     raise ReplicationError("File has an impossible chunk count")
                 total_bytes += size
+                if total_bytes > MAX_SNAPSHOT_BYTES:
+                    raise ReplicationError("Snapshot exceeds aggregate size limit")
                 for chunk_id in chunks:
                     if (not isinstance(chunk_id, str) or len(chunk_id) != 64
                             or any(ch not in "0123456789abcdef" for ch in chunk_id)):
@@ -437,9 +443,13 @@ class ReplicationManager:
                     raw = existing.read_bytes()
                 else:
                     raw = staged.read_bytes()
-                if hashlib.sha256(raw).hexdigest() != chunk_id:
+                try:
+                    plain_chunk = self.vault._cipher.decrypt(raw[:12], raw[12:], b"ZHIVAYA-SET-CHUNK-v1")
+                except Exception as exc:
+                    raise ReplicationError("Stored chunk authentication failed") from exc
+                if (hashlib.sha256(raw).hexdigest() != chunk_id
+                        and hashlib.sha256(plain_chunk).hexdigest() != chunk_id):
                     raise ReplicationError("Stored chunk hash mismatch")
-                plain_chunk = self.vault._cipher.decrypt(raw[:12], raw[12:], b"ZHIVAYA-SET-CHUNK-v1")
                 chunk_plain_sizes[chunk_id] = len(plain_chunk)
             for item in files:
                 if sum(chunk_plain_sizes[chunk_id] for chunk_id in item["chunks"]) != item["size"]:

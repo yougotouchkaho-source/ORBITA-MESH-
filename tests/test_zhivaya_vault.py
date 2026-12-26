@@ -47,6 +47,21 @@ class VaultTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.vault.prune(29)
 
+    def test_missing_key_never_replaces_existing_encrypted_vault(self):
+        snap = self.vault.create_snapshot(self.source, "protected")
+        key_path = self.base / "key"
+        key_path.unlink()
+        with self.assertRaises(VaultError):
+            Vault.open(self.base / "vault", key_path)
+        self.assertFalse(key_path.exists())
+        self.assertTrue((self.base / "vault" / "snapshots" / f"{snap.snapshot_id}.manifest").exists())
+
+    def test_identical_plaintext_chunks_are_deduplicated(self):
+        first = self.vault._store_chunk(b"same content")
+        second = self.vault._store_chunk(b"same content")
+        self.assertEqual(first, second)
+        self.assertEqual(self.vault._read_chunk(first), b"same content")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -67,6 +67,18 @@ class Vault:
             if len(key) != 32:
                 raise VaultError("Key file is invalid; refusing to replace it")
         else:
+            vault_root = Path(root).expanduser()
+            snapshots_dir = vault_root / "snapshots"
+            blobs_dir = vault_root / "blobs"
+            has_encrypted_data = (
+                (snapshots_dir.is_dir() and any(snapshots_dir.glob("*.manifest")))
+                or (blobs_dir.is_dir() and any(p.is_file() for p in blobs_dir.rglob("*")))
+            )
+            if has_encrypted_data:
+                raise VaultError(
+                    "Vault key is missing while encrypted data exists; "
+                    "restore the original key instead of generating a new one"
+                )
             key = cls.create_key()
             fd = os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(fd, "wb") as stream:
@@ -123,12 +135,16 @@ class Vault:
         return candidate.as_posix()
 
     def _store_chunk(self, data: bytes) -> str:
-        nonce = os.urandom(12)
-        aad = b"ZHIVAYA-SET-CHUNK-v1"
-        encrypted = nonce + self._cipher.encrypt(nonce, data, aad)
-        chunk_id = hashlib.sha256(encrypted).hexdigest()
+        # Stable plaintext addressing permits deduplication between snapshots.
+        # The stored payload remains AES-GCM encrypted with a random nonce.
+        chunk_id = hashlib.sha256(data).hexdigest()
         target = self.blobs / chunk_id[:2] / chunk_id
-        if not target.exists():
+        if target.exists():
+            if self._read_chunk(chunk_id) != data:
+                raise VaultError("Content-address collision or corrupted chunk")
+        else:
+            nonce = os.urandom(12)
+            encrypted = nonce + self._cipher.encrypt(nonce, data, b"ZHIVAYA-SET-CHUNK-v1")
             target.parent.mkdir(parents=True, exist_ok=True)
             fd, temp_name = tempfile.mkstemp(prefix=".chunk-", dir=target.parent)
             try:
@@ -139,17 +155,16 @@ class Vault:
                 try:
                     os.link(temp_name, target)
                 except FileExistsError:
-                    pass
+                    if self._read_chunk(chunk_id) != data:
+                        raise VaultError("Conflicting content-addressed chunk")
             finally:
                 try:
                     os.unlink(temp_name)
                 except FileNotFoundError:
                     pass
         with self._connect() as db:
-            db.execute(
-                "INSERT OR IGNORE INTO chunks(chunk_id,size,created_at) VALUES(?,?,?)",
-                (chunk_id, len(data), int(time.time())),
-            )
+            db.execute("INSERT OR IGNORE INTO chunks(chunk_id,size,created_at) VALUES(?,?,?)",
+                       (chunk_id, len(data), int(time.time())))
         return chunk_id
 
     def _read_chunk(self, chunk_id: str) -> bytes:
@@ -158,11 +173,12 @@ class Vault:
         source = self.blobs / chunk_id[:2] / chunk_id
         try:
             encrypted = source.read_bytes()
-            if hashlib.sha256(encrypted).hexdigest() != chunk_id:
+            plain = self._cipher.decrypt(encrypted[:12], encrypted[12:], b"ZHIVAYA-SET-CHUNK-v1")
+            # Old snapshots address ciphertext; new snapshots address plaintext.
+            if (hashlib.sha256(encrypted).hexdigest() != chunk_id
+                    and hashlib.sha256(plain).hexdigest() != chunk_id):
                 raise VaultError("Chunk integrity check failed")
-            return self._cipher.decrypt(
-                encrypted[:12], encrypted[12:], b"ZHIVAYA-SET-CHUNK-v1"
-            )
+            return plain
         except VaultError:
             raise
         except Exception as exc:
@@ -275,7 +291,7 @@ class Vault:
         with self._connect() as db:
             rows = db.execute(
                 "SELECT snapshot_id,created_at,file_count,total_bytes,label "
-                "FROM snapshot ORDER BY created_at DESC LIMIT ?", (limit,)
+                "FROM snapshot ORDER BY created_at DESC, snapshot_id DESC LIMIT ?", (limit,)
             ).fetchall()
         return [SnapshotInfo(*row) for row in rows]
 
