@@ -125,7 +125,7 @@ class BunkerDemo:
             return {"message": message}
 
     def restore_latest(self) -> dict:
-        with LOCK:
+        with LOCK, self.operations._lock:
             snapshots = self.snapshots()
             if not snapshots:
                 raise VaultError("Нет снимков для восстановления")

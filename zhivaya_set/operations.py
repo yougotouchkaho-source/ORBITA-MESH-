@@ -190,6 +190,8 @@ class LocalOperations:
 
     @_serialized
     def advance_work_order(self, order_id: str, units: int = 1) -> dict:
+        if not isinstance(order_id, str) or not order_id:
+            raise OperationsError("Некорректный идентификатор производственного задания")
         if isinstance(units, bool):
             raise OperationsError("Количество выпущенных единиц должно быть целым числом")
         try:

@@ -49,6 +49,22 @@ class BunkerDemoTests(unittest.TestCase):
         self.assertEqual(target.read_text(encoding="utf-8"), original)
         self.assertFalse(self.demo.incident_active)
 
+    def test_failed_restore_keeps_live_workspace_unchanged(self):
+        original = (self.demo.workspace / "Производство" / "сменное_задание.txt").read_text(encoding="utf-8")
+        self.demo.create_snapshot("before failed restore")
+        target = self.demo.workspace / "Производство" / "сменное_задание.txt"
+        target.write_text("live data", encoding="utf-8")
+        original_restore = self.demo.vault.restore
+        def fail_restore(snapshot_id, destination):
+            raise OSError("simulated restore I/O failure")
+        self.demo.vault.restore = fail_restore
+        try:
+            with self.assertRaises(OSError):
+                self.demo.restore_latest()
+        finally:
+            self.demo.vault.restore = original_restore
+        self.assertEqual(target.read_text(encoding="utf-8"), "live data")
+
 
 if __name__ == "__main__":
     unittest.main()
