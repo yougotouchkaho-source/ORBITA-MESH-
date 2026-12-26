@@ -1,0 +1,46 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from zhivaya_set.dashboard import BunkerDemo
+
+
+class BunkerDemoTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.demo = BunkerDemo(self.root)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_dashboard_state_labels_unimplemented_capabilities(self):
+        state = self.demo.state()
+        self.assertEqual(state["mode"], "LOCAL_DEMO")
+        self.assertEqual(state["core"], "running")
+        self.assertEqual(state["capabilities"]["offline_mode"], "simulated")
+        self.assertEqual(state["capabilities"]["cluster_failover"], "not_implemented")
+
+    def test_snapshot_is_encrypted_and_verifiable(self):
+        result = self.demo.create_snapshot("unit test")
+        self.assertTrue(result["verification"]["valid"])
+        self.assertEqual(result["verification"]["files"], 4)
+
+    def test_internet_toggle_is_only_a_demo_flag(self):
+        before = self.demo.state()["internet_available"]
+        result = self.demo.toggle_internet()
+        self.assertIn("симуляция", result["message"])
+        self.assertNotEqual(before, self.demo.state()["internet_available"])
+
+    def test_demo_incident_restores_only_workspace_file(self):
+        target = self.demo.workspace / "Производство" / "сменное_задание.txt"
+        original = target.read_text(encoding="utf-8")
+        self.demo.simulate_attack()
+        self.assertIn("DEMO INCIDENT", target.read_text(encoding="utf-8"))
+        self.demo.restore_latest()
+        self.assertEqual(target.read_text(encoding="utf-8"), original)
+        self.assertFalse(self.demo.incident_active)
+
+
+if __name__ == "__main__":
+    unittest.main()
