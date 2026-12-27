@@ -12,7 +12,7 @@ def config():
             {"id": "primary", "role": "primary", "backend": "kopia-s3", "failure_domain": "site-a"},
             {"id": "offline", "role": "independent", "backend": "kopia-local", "failure_domain": "site-b"},
         ],
-        "jobs": [{"id": "nightly", "source": "src", "targets": ["primary", "offline"], "schedule": "daily"}],
+        "jobs": [{"id": "nightly", "source": "src", "targets": ["primary", "offline"], "schedule": "daily", "interval_seconds": 86400}],
         "retention": {"keep_daily": 7, "keep_weekly": 4, "keep_monthly": 6},
     }
 
