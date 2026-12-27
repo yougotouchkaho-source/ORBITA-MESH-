@@ -81,9 +81,14 @@ def validate_config(data: dict[str, Any]) -> dict[str, Any]:
             raise ControlPlaneError(f"Job {job['id']} references an unknown target")
         if not isinstance(job.get("schedule"), str) or not job["schedule"].strip():
             raise ControlPlaneError(f"Job {job['id']} needs an explicit schedule")
+        interval = job.get("interval_seconds")
+        if isinstance(interval, bool) or not isinstance(interval, int) or interval < 60:
+            raise ControlPlaneError(f"Job {job['id']} needs interval_seconds >= 60")
         selected = [t for t in targets if t["id"] in job["targets"]]
         primary_domains = {t["failure_domain"] for t in selected if t["role"] == "primary"}
         independent = [t for t in selected if t["role"] == "independent"]
+        if len([t for t in selected if t["role"] == "primary"]) != 1:
+            raise ControlPlaneError(f"Job {job['id']} must select exactly one primary target")
         if not independent:
             raise ControlPlaneError(f"Job {job['id']} has no independent target")
         if any(t["failure_domain"] in primary_domains for t in independent):
