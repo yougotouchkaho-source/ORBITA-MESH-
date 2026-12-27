@@ -1,0 +1,47 @@
+---
+# Read-only preflight. Run with:
+# ansible-playbook -i inventory.ini.example infra/proxmox/ansible/preflight.yml
+- name: Collect Digital Bunker infrastructure evidence
+  hosts: pve_nodes
+  gather_facts: true
+  become: true
+  tasks:
+    - name: Check Proxmox cluster tooling
+      ansible.builtin.command: pvecm status
+      register: pvecm_status
+      changed_when: false
+      failed_when: false
+
+    - name: Check Proxmox HA status
+      ansible.builtin.command: ha-manager status
+      register: ha_status
+      changed_when: false
+      failed_when: false
+
+    - name: Check storage status
+      ansible.builtin.command: pvesm status
+      register: storage_status
+      changed_when: false
+      failed_when: false
+
+    - name: Check time synchronization
+      ansible.builtin.command: timedatectl show --property=NTPSynchronized --value
+      register: ntp_status
+      changed_when: false
+      failed_when: false
+
+    - name: Report node evidence
+      ansible.builtin.debug:
+        msg:
+          - "Node: {{ inventory_hostname }}"
+          - "OS: {{ ansible_distribution }} {{ ansible_distribution_version }}"
+          - "Kernel: {{ ansible_kernel }}"
+          - "Cluster command rc={{ pvecm_status.rc }}: {{ pvecm_status.stdout | default('') }}"
+          - "HA command rc={{ ha_status.rc }}: {{ ha_status.stdout | default('') }}"
+          - "Storage command rc={{ storage_status.rc }}: {{ storage_status.stdout | default('') }}"
+          - "NTP synchronized: {{ ntp_status.stdout | default('unknown') }}"
+
+    - name: Mark missing cluster tooling as an explicit warning
+      ansible.builtin.debug:
+        msg: "WARNING: pvecm status failed; this host may not be a configured PVE cluster node."
+      when: pvecm_status.rc != 0
