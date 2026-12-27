@@ -26,7 +26,7 @@ def sample_config():
 def test_scheduler_dry_run_does_not_call_backend_or_write_success(tmp_path):
     backend = FakeBackend()
     result = run_due_jobs(sample_config(), tmp_path/"state.json", tmp_path/"audit.jsonl",
-                          backend=backend, now=100000, dry_run=True)
+                          backend=backend, now=100000, dry_run=True, connected_target_id="primary")
     assert result["jobs"][0]["status"] == "would_run_primary_snapshot"
     assert result["jobs"][0]["independent_targets_pending"] == ["offline"]
     assert backend.calls == []
@@ -35,7 +35,7 @@ def test_scheduler_dry_run_does_not_call_backend_or_write_success(tmp_path):
 def test_scheduler_executes_primary_and_records_pending_replica(tmp_path):
     backend = FakeBackend()
     result = run_due_jobs(sample_config(), tmp_path/"state.json", tmp_path/"audit.jsonl",
-                          backend=backend, now=100000)
+                          backend=backend, now=100000, connected_target_id="primary")
     assert result["jobs"][0]["status"] == "primary_snapshot_created"
     assert result["jobs"][0]["independent_targets_pending"] == ["offline"]
     assert backend.calls == [("/srv/data", "digital-bunker:nightly")]
