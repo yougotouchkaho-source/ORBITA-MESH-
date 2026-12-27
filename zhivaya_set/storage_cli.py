@@ -27,7 +27,7 @@ def main():
     try:
         if args.action=="schedule":
             config=json.loads(Path(args.config).read_text(encoding="utf-8"))
-            result=run_due_jobs(config,args.state,args.journal,dry_run=args.dry_run)
+            result=run_due_jobs(config,args.state,args.journal,dry_run=args.dry_run,connected_target_id=os.environ.get("BUNKER_KOPIA_TARGET_ID"))
             print(json.dumps(result,ensure_ascii=False,indent=2))
             return 0 if all(j["status"] != "failed" for j in result["jobs"]) else 1
         if args.action=="control":
