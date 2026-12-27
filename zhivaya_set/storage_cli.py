@@ -1,7 +1,9 @@
 from __future__ import annotations
 import argparse, json, os
+from pathlib import Path
 from .storage import KopiaBackend, seaweedfs_probes, StorageError
 from .control import ControlPlaneError, load_config, append_audit, verify_audit
+from .scheduler import SchedulerError, run_due_jobs
 
 def main():
     parser=argparse.ArgumentParser(prog="bunker-storage", description="Digital Bunker storage and control plane")
@@ -17,8 +19,17 @@ def main():
     audit=csub.add_parser("audit-verify"); audit.add_argument("--journal", default="/var/lib/digital-bunker/audit.jsonl")
     record=csub.add_parser("audit-record"); record.add_argument("event_type"); record.add_argument("--details", default="{}")
     record.add_argument("--journal", default="/var/lib/digital-bunker/audit.jsonl")
+    schedule=sub.add_parser("schedule", help="Run due primary-repository backup jobs")
+    schedule.add_argument("config"); schedule.add_argument("--state", default="/var/lib/digital-bunker/scheduler.json")
+    schedule.add_argument("--journal", default="/var/lib/digital-bunker/audit.jsonl")
+    schedule.add_argument("--dry-run", action="store_true")
     args=parser.parse_args()
     try:
+        if args.action=="schedule":
+            config=json.loads(Path(args.config).read_text(encoding="utf-8"))
+            result=run_due_jobs(config,args.state,args.journal,dry_run=args.dry_run)
+            print(json.dumps(result,ensure_ascii=False,indent=2))
+            return 0 if all(j["status"] != "failed" for j in result["jobs"]) else 1
         if args.action=="control":
             if args.control_action=="validate":
                 print(json.dumps(load_config(args.config),ensure_ascii=False,indent=2))
@@ -43,8 +54,8 @@ def main():
             else: print("SeaweedFS endpoints are not configured.")
         elif args.action=="snapshot": print(backend.create_snapshot(args.source,args.description))
         elif args.action=="verify": print(backend.verify(args.percent))
-    except (StorageError, ControlPlaneError, ValueError, OSError) as exc:
-        parser.exit(2, f"ERROR: {exc}\n")
+    except (StorageError, ControlPlaneError, SchedulerError, ValueError, OSError) as exc:
+        parser.exit(2, f"ERROR: {exc}\\n")
     return 0
 
 if __name__=="__main__": raise SystemExit(main())
