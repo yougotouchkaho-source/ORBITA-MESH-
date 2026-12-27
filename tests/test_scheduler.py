@@ -48,6 +48,6 @@ def test_scheduler_skips_job_until_interval_elapsed(tmp_path):
     state = {"schema_version": 1, "jobs": {"nightly": {"last_success_epoch": 95000}}}
     (tmp_path/"state.json").write_text(json.dumps(state))
     result = run_due_jobs(sample_config(), tmp_path/"state.json", tmp_path/"audit.jsonl",
-                          backend=backend, now=100000)
+                          backend=backend, now=100000, connected_target_id="primary")
     assert result["jobs"][0]["status"] == "not_due"
     assert backend.calls == []
