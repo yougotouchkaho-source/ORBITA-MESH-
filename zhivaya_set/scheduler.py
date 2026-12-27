@@ -12,7 +12,7 @@ import stat
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from .control import ControlPlaneError, append_audit, validate_config
 from .storage import KopiaBackend, StorageError
@@ -66,6 +66,7 @@ def run_due_jobs(
     backend: KopiaBackend | None = None,
     now: float | None = None,
     dry_run: bool = False,
+    connected_target_id: str | None = None,
 ) -> dict[str, Any]:
     """Run due primary-repository snapshots; never claim secondary replication."""
     validate_config(config)
@@ -94,6 +95,10 @@ def run_due_jobs(
             primary = [targets[t] for t in job["targets"] if targets[t]["role"] == "primary"]
             if len(primary) != 1:
                 raise SchedulerError(f"Job {job['id']} must select exactly one primary target")
+            if connected_target_id != primary[0]["id"]:
+                raise SchedulerError(
+                    f"Connected Kopia repository target is not confirmed; set BUNKER_KOPIA_TARGET_ID={primary[0]['id']} only after verifying the repository"
+                )
             last = state["jobs"].get(job["id"], {}).get("last_success_epoch")
             due = last is None or current - float(last) >= interval
             result = {"job": job["id"], "due": due, "primary_target": primary[0]["id"],
