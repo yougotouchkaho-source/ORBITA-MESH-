@@ -22,7 +22,7 @@
   топологию резервирования и независимые домены отказа;
 - `bunker-storage control audit-record EVENT --details '{}'` — добавить
   операторское событие;
-- `bunker-storage control audit-verify` — проверить целостность журнала.
+- `bunker-storage control audit-verify` — проверить целостность журнала;\n- `bunker-storage schedule CONFIG --dry-run` — показать просроченные задания;\n- `bunker-storage schedule CONFIG` — выполнить снимки в подключённом основном Kopia-репозитории.
 
 Установка для разработки: `pip install -e .`. Документация:
 [storage runbook](docs/KOPIA_SEAWEEDFS_RUNBOOK.md) и
