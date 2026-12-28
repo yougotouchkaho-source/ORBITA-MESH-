@@ -1,88 +1,91 @@
-# ORBITA Mesh Core — 0.1.4
+# ORBITA — Universal P2P Connectivity Layer
 
-A small, runnable proof-of-function for a serverless-by-design peer-to-peer core.
-It is **not** a finished cross-platform product and has not undergone a security audit.
+**Developer preview 0.2.0.** ORBITA is an application-to-application peer-to-peer connectivity layer, not a messenger or hosted backend.
 
-## What works in this version
+The repository keeps the earlier experimental LAN CLI in orbita.py and the new SDK in orbita_sdk/.
 
-- Persistent local Ed25519 identities.
-- Direct TCP peer connections; no ORBITA-owned server, account, relay, or cloud.
-- Signed ephemeral X25519 handshake and HKDF-SHA256 session key derivation.
-- ChaCha20-Poly1305 encrypted, sequence-numbered messages.
-- Local SQLite message persistence, WAL mode, and bounded busy timeout.
-- Manual trust bootstrapping by exchanging fingerprints out of band.
-- Encrypted delivery acknowledgement.
-- Concurrent listener (up to 32 workers).
-- Idempotent message IDs; conflicting reuse is rejected.
-- Local message history with limit and peer filtering.
-- Signed IPv4 multicast LAN discovery.
-- Verified discovered peers are persisted locally; `orbita peers` lists them and `orbita send-to <FINGERPRINT> --text ...` sends using the last discovered address.
+## SDK capabilities implemented in this preview
 
-## Requirements
+- Persistent local Ed25519 identities and SHA-256 fingerprints.
+- Signed, versioned message envelopes with application ID, topic, timestamp and message ID.
+- Explicit peer trust through out-of-band fingerprint exchange.
+- Signed ephemeral X25519 handshake, transcript binding and HKDF-SHA256 session key derivation.
+- Directional AES-256-GCM encryption and authentication for message and acknowledgment frames.
+- Direct TCP node with topic subscriptions, bounded frames and in-memory replay checks.
+- Signed IPv4 multicast discovery for same-LAN peers, with persistent SQLite peer records.
+- Token-protected localhost HTTP bridge for legacy software that explicitly calls a local endpoint.
+- Unit tests and a direct TCP integration test, including the encrypted session path.
 
-Python 3.10+ and `cryptography`.
+## Install
 
-```bash
-python -m venv .venv
-. .venv/bin/activate          # Windows: .venv\Scripts\activate
-pip install -e .
-```
+Python 3.10+:
 
-## Quick start
+    python -m venv .venv
+    # Windows: .venv\Scripts\activate
+    # Linux/macOS: source .venv/bin/activate
+    pip install -e .
 
-On both devices:
+## Embed the SDK
 
-```bash
-orbita init
-orbita fingerprint
-```
+    import asyncio
+    from pathlib import Path
+    from orbita_sdk import NodeIdentity, OrbitaNode
 
-Exchange fingerprints over a separate trusted channel, then on each device:
+    async def main():
+        identity = NodeIdentity.load_or_create(Path.home() / ".myapp" / "orbita.key")
+        node = OrbitaNode(identity, app_id="com.example.myapp")
+        node.subscribe("presence.update", lambda message: print(message.payload))
+        port = await node.start(port=47831)
+        print("ORBITA fingerprint:", node.fingerprint, "port:", port)
+        # Exchange fingerprints and connection addresses over a trusted channel.
+        # node.trust(remote_fingerprint)
+        # await node.send(peer, "presence.update", {"online": True})
+        await asyncio.Event().wait()
 
-```bash
-orbita trust <OTHER_NODE_FINGERPRINT>
-```
+    asyncio.run(main())
 
-On device A:
+See examples/two_nodes.py for a minimal node example and examples/lan_discovery.py for signed LAN discovery.
 
-```bash
-orbita listen --host 0.0.0.0 --port 47831
-```
+## Legacy application bridge
 
-On device B:
+The bridge exposes a loopback-only HTTP endpoint for applications that cannot
+embed the Python SDK but can make a local HTTP request. It is not a transparent
+packet interceptor. The application must explicitly call it. Use a random
+secret token and never expose the bridge on a public interface.
 
-```bash
-orbita send --host <A_IP> --port 47831 --text "Hello from ORBITA"
-```
+## Compatibility strategy
 
-Messages are stored locally in `~/.orbita/mesh.sqlite3`.
+- Website downloads: supported when the downloaded app embeds the SDK, calls
+  the local bridge, or has a compatible adapter.
+- Windows/Linux/macOS: Python SDK integration is possible; native runtimes and
+  packaging are future work.
+- Android/iOS: native SDK bindings are future work and remain subject to
+  platform sandbox and background-network restrictions.
+- Browser apps: a browser transport (WebRTC/WebTransport) and browser SDK
+  are future work; browser security and permission rules apply.
+- Games and existing software: integration requires an SDK, plugin, mod,
+  documented extension API, or compatible adapter. Arbitrary closed-source
+  apps cannot be made compatible transparently.
 
-History:
+## Important limits — not production-ready
 
-```bash
-orbita history --limit 50
-orbita history --peer <FULL_PEER_FINGERPRINT>
-```
+The current encrypted transport is a direct TCP prototype. It does not yet
+provide NAT traversal, internet-wide discovery, automatic relay, IPv6 candidate
+exchange, native mobile runtimes, browser transports, file sync, CRDT
+replication, persistent replay protection, resource quotas, or an independent
+security audit. LAN multicast discovery is limited to the local IPv4 multicast
+domain and can be blocked by Wi-Fi isolation, firewalls or network equipment. The handshake uses ephemeral X25519 keys authenticated by
+trusted Ed25519 identities; this implementation is experimental and has not
+been independently reviewed. Do not use it for sensitive production workloads.
 
-LAN discovery:
+Direct P2P cannot be guaranteed through every NAT, CGNAT or firewall. A
+serverless-first network can use globally reachable IPv6 or direct hole punching
+where possible. If both endpoints are unreachable, an optional community relay
+or user-operated peer may be required. The internet's ISP and routing
+infrastructure remains necessary.
 
-```bash
-orbita discover --timeout 8
-orbita peers
-orbita send-to <FULL_PEER_FINGERPRINT> --text "Hello"
-```
+## Development checks
 
-A running listener periodically emits signed IPv4 multicast beacons. Discovery only works on a compatible local network.
+    python -m unittest discover -s tests -v
 
-## Current limitations
-
-- No internet-wide discovery, NAT traversal, rendezvous, relay, or guaranteed direct reachability.
-- No full application UI, file synchronization, CRDT database, application runtime, or mobile/desktop builds.
-- Trust is manually bootstrapped; there is no global identity directory or certificate authority.
-- This is an experimental CLI message core, not a production daemon. It has not undergone a formal security audit. Do not use it for sensitive production traffic.
-
-## Tests
-
-```bash
-python -m unittest discover -s tests -v
-```
+This is an experimental developer preview, not a finished commercial product.

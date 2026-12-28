@@ -3,9 +3,9 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "orbita-mesh-core"
-version = "0.1.4"
-description = "Experimental serverless peer-to-peer encrypted messaging core"
+name = "orbita-p2p-sdk"
+version = "0.2.0"
+description = "Experimental application-facing peer-to-peer connectivity SDK"
 requires-python = ">=3.10"
 dependencies = ["cryptography>=42.0"]
 
@@ -14,3 +14,4 @@ orbita = "orbita:main"
 
 [tool.setuptools]
 py-modules = ["orbita"]
+packages = ["orbita_sdk"]
